@@ -1,6 +1,6 @@
 # d-trash — 会话回收站、系统回收站与提炼（第 5.3 期）
 
-第 1–4 期及 5.2 / 5.3 已交付（5.3 为隔离验收）。收进保留日志并归档；普通恢复不变；单条移出与清空均将日志目录移入系统回收站，可在系统层面恢复。第 4 期「staging→rm、不可恢复」终态**已废弃**。
+第 1–4 期及 5.2 / 5.3 已交付（5.3 为隔离验收）。收进保留日志并归档；普通恢复不变；单条移出与清空在 macOS 将日志目录移入系统废纸篓，可在系统层面恢复；评审三后 Windows 原生移动暂时明确拒绝，源与凭据保留。第 4 期「staging→rm、不可恢复」终态**已废弃**。
 方案以随包提供的 `PLAN.md` 为准。既有真机入口和第 4 期两个会话的清理验收已通过（用户既有记录）；
 本次开源整理仅运行隔离回归，未安装、重载或修改真实 profile，未操作真实会话。
 
@@ -68,11 +68,12 @@ Host 缓存由 stat/source 校验过的 home，供后续幽灵记录的投影清
 
 ### 平台机制
 
-- **macOS**：校验用户 home 和 `~/.Trash` 的 canonical 路径及目录身份、比较 dev，直接 `renamex_np(RENAME_EXCL)` 到 `~/.Trash/d-trash-<uuid>`。RENAME_EXCL 原子拒绝任何已有目标，包括空目录。使用 POSIX 文件系统接口，不调用 Finder、osascript、Apple Events 或权限申请接口；访问被拒绝就报错，不引导或触发 Finder 自动化授权。不给「放回原处 / Put Back」元数据保证，恢复时可能需要手动移回原路径。SDK `sys/stdio.h` 的 RENAME_EXCL 为 `0x4`；本轮 ABI 测试只在注入的临时用户 home 下创建 `.Trash`，不访问真实用户废纸篓。
-- **Windows**：Koffi 调用 `SHFileOperationW(FO_DELETE)`，固定 `FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT`，不调用 DeleteFile/rm。只传一条双 NUL 结尾 UTF-16 绝对路径，拒绝 UNC、通配符、嵌入 NUL、MAX_PATH 及挂载别名。先经 GetVolumePathNameW/GetDriveTypeW 确认固定本地卷、校验同卷 `$Recycle.Bin`，SHQueryRecycleBinW 成功后才调用 Shell；返回码非零或 `fAnyOperationsAborted` 均报错，保留 Shell 错误码及可读原因，不对该 API 使用 GetLastError。Win32 struct 按 shellapi.h pack(1)，Win64 自然对齐。系统负责回收站来源信息；恢复保留期限和回收站策略由 Windows 决定，5.2 Windows 真机验收尚未进行。
-- **其它平台/跨卷**：明确拒绝。macOS 不改走其它卷的 `.Trashes`，Windows 不改走另一盘的 bin；不 copy、不直接删除、不降级绕过租约。Windows sharing 类错误最多重试 5 次，每次重新检查 stat、身份、租约和归档+marker 门禁；EXDEV 不重试。
+- **macOS**：先校验用户 home 和 `.Trash` 的 canonical 路径、目录身份与同设备，再 `open(O_RDONLY|O_DIRECTORY|O_NOFOLLOW)` 取得目录句柄，`handle.stat({bigint:true})`（fstat）核对 dev/ino、目录类型与源设备。最终源 recheck 返回后同步调用 `renameatx_np(AT_FDCWD, source, trashFd, basename, RENAME_EXCL)`，finally close。目标仅为 `d-trash-<uuid>` basename；不重新通过可替换的 `.Trash` 路径解析目标父目录。RENAME_EXCL 原子拒绝重名覆盖，包括空目录；跨卷/权限错误直接失败。替换后的 symlink 或新目录不会收到日志；原目录被改名时，移动可落到该已校验 inode，此时不保证系统当前废纸篓 UI 展示它。未引入 Finder、osascript、Apple Events、权限申请接口或 Put Back 元数据。旧按父路径 `renamex_np` 的做法**已废弃**，因为目标父目录可在 recheck 等待期间被替换。
+- **Windows**：旧 `SHFileOperationW + FOF_ALLOWUNDO` 路径**已废弃**，它无法保证不可回收时不永久删除。评审三先核查 `IFileOperation::SetOperationFlags`：`FOFX_RECYCLEONDELETE` 指定回收而非永久删除，但该条没有明确规定回收禁用/预算不足时必须失败并保留完整源。不能据此证明 fail-closed，也不能把 `FOFX_EARLYFAILURE`（遇到错误停止）当成“不可回收一定报错”。`PreDeleteItem` 可返回错误取消，但其引用的 `TSF_DELETE_RECYCLE_IF_POSSIBLE` 也不承诺完整目录可回收。因此按已授权备选方案**禁用 Windows 原生移动**，不创建 COM 接口、不排队或调用 DeleteItem/PerformOperations，没有已取得接口需要 Release，也没有已执行操作的 aborted 结果；未来引入 COM 时必须另证保证并验证所有 HRESULT、aborted、逐项结果与资源释放。本轮没有提交潜在销毁路径或死代码 COM 实现。
+- Windows 仍保留只读门禁：绝对本地路径、非 UNC/扩展 namespace/通配符/NUL、长度小于 MAX_PATH；GetVolumePathNameW/GetDriveTypeW 固定本地卷；拒绝挂载别名；canonical、目录类型、同设备 `$Recycle.Bin`；`SHQueryRecycleBinW` 与再次 bin 身份检查。Koffi `__stdcall`、SHQUERYRBINFO 的 Win32 pack(1)/Win64 自然对齐和 inout pointer 保持正确。HRESULT 用 `(hr | 0) >= 0`（SUCCEEDED）接受非零成功、拒绝 signed/uint32 失败值。预检通过后仍报 `ENOTSUP: Windows system trash is disabled…source retained`；预检失败报告对应原因。保留源、marker 内 intent、归档和成员，不发 moved-to-trash/ok 或 removed。普通收进/恢复、提炼和已无日志的记录清理仍可用；已有 legacy staging payload 同样拒绝移动并保留。
+- **其它平台/跨卷**：明确拒绝，不 copy 或物理删除兜底。原 Windows sharing 错误的有界重试与每次重做源门禁保留，但 ENOTSUP 不重试；没有把 read-only bin 预检当作可回收承诺。
 
-原生依据：[Microsoft SHFileOperationW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shfileoperationw)、[SHFILEOPSTRUCTW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-shfileopstructw)、[官方 shellapi.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/shellapi.h)。FOF_ALLOWUNDO 为系统恢复路径，插件无法感知用户或系统何时清空回收站，不提供“不可恢复”承诺。
+依据（2026-11-29 核查）：[SetOperationFlags](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-setoperationflags)、[PreDeleteItem](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperationprogresssink-predeleteitem)、[TRANSFER_SOURCE_FLAGS](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/ne-shobjidl_core-_transfer_source_flags)、[SUCCEEDED](https://learn.microsoft.com/en-us/windows/win32/api/winerror/nf-winerror-succeeded)、[SHQueryRecycleBinW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shqueryrecyclebinw)、[官方 shellapi.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/shellapi.h)；Darwin 的签名/常量见 [Apple sys/stdio.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/stdio.h) 与 [sys/fcntl.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/fcntl.h)。这是文档不足以证明安全的保守判断，**不是本轮已原生复现 FOFX_RECYCLEONDELETE 会销毁数据**。
 
 ### intent / 崩溃恢复 / 旧凭据
 
@@ -83,7 +84,7 @@ Host 缓存由 stat/source 校验过的 home，供后续幽灵记录的投影清
 - 源不在：视为已移走，继续记录清理；不要求定位或枚举系统回收站目标。即便原调用移动后、确认/审计前崩溃也按此恢复。用户已清空系统回收站也不阻塞清记录。
 - 源被替换、路径不可靠或观察 I/O 错误：保留凭据诊断，拒绝猜测。intent 尚未写入就失败，不移动源。
 
-旧 `target/dev/ino/deleting/logsDeleted` 凭据仍只接受同 home 的 `sessions.trash-purge-staging/<encoded-id>-…` 直属路径；旧根内暂存或任意其它目标保留诊断。原 source 存在且身份匹配、target 不在时撤销 intent；source 不在且 target 身份匹配时，持原路径 Windows 信号量和暂存目录写租约，把剩余目录移入系统回收站。先持久 `moving: true`，移动后 target 不在可幂等继续；旧 deleting 允许兼容部分 rm 已丢失锁文件的情况，仍不 unlink 活锁。旧 target 已不存在仅在 deleting/logsDeleted/moving 有证据时继续清记录。无凭据的目录不扫不移不删。
+旧 `target/dev/ino/deleting/logsDeleted` 凭据仍只接受同 home 的 `sessions.trash-purge-staging/<encoded-id>-…` 直属路径；旧根内暂存或任意其它目标保留诊断。原 source 存在且身份匹配、target 不在时撤销 intent；source 不在且 target 身份匹配时，持原路径 Windows 信号量和暂存目录写租约，把剩余目录移入系统回收站（当前 Windows 原生移动同样拒绝并保留 payload/凭据）。先持久 `moving: true`，移动后 target 不在可幂等继续；旧 deleting 允许兼容部分 rm 已丢失锁文件的情况，仍不 unlink 活锁。旧 target 已不存在仅在 deleting/logsDeleted/moving 有证据时继续清记录。无凭据的目录不扫不移不删。
 凭据仍用 domain version 1 的可选 purge 联合 schema，公开列表只暴露 purgePending，不泄漏私有路径。已有凭据不得降级旧插件。新旧凭据的投影清理复用已校验 source home；幽灵分支沿用前述可靠 home 规则。原生操作与插件并非跨进程事务，移动与 marker commit 之间允许进程中断；不保证断电级 fsync。
 
 失败用 `Move to system trash [stage] (id): reason` 报告，结构化日志包含 sessionId/stage/result/reason。
@@ -263,7 +264,7 @@ Client 先 `await ctx.remote.$mount(contribution)`，再 `ctx.get('remote.trash'
 `npm run test:discovery` 需设置 `DSH_NODE_EXECUTABLE` 为安装版 Electron 可执行文件的绝对路径，
 `DSH_INSTALL_DIR` 为安装版 `@deepseek-ai/dsh` 包目录；使用安装版 Electron，覆盖 resolver、Loader、Gateway 注入与实际 slot RPC，
 并运行真实 Registry、DomainFacility、WorkspaceFeed、ClientWorkspaceModel 的隔离交错复现。
-旧协议/UI回归明确使用 `legacy-purge-seam.cjs` 隔离文件 I/O；第 4 期文件系统套件已适配 5.2，不替换原生写租约；注入的 SystemTrash 将源 rename 到临时模拟回收站，替换 persistence stat 的合成元数据、工作区服务与故障时机，Domain 使用真实 facility 与临时文件介质。新增 14 项 system-trash 专项覆盖新旧凭据、跨卷拒绝、源替换、空成功、移动前后中断和清空混合汇总；其中 macOS 原生 rename 仅使用注入的临时用户 home。
+旧协议/UI回归明确使用 `legacy-purge-seam.cjs` 隔离文件 I/O；第 4 期文件系统套件已适配 5.2，不替换原生写租约；注入的 SystemTrash 将源 rename 到临时模拟回收站，替换 persistence stat 的合成元数据、工作区服务与故障时机，Domain 使用真实 facility 与临时文件介质。现有 17 项 system-trash 专项覆盖新旧凭据、跨卷拒绝、源替换、空成功、移动前后中断和清空混合汇总；其中 macOS 原生 dirfd rename 仅使用注入的临时用户 home；父目录替换为 symlink/新目录时，核对源 inode 与完整 payload 只进入打开的原目录，替代目录为空。另有最终源门禁失败/重试。新增 review3fix 6 组验证 Windows 只读 seam、HRESULT 成功范围、各门禁、成功预检仍拒绝、Host 重试/清空保留记录与无通知，及禁止危险原生绑定的源码断言。Node 和 discovery 都执行这些回归，均不调用真实 Windows Shell 移动。
 同一套 37 个文件系统场景（原 34 + 定向 detach/无归属/多归属失败重试 3 项）也由 discovery 在安装版 Electron 下执行；
 另以安装版 WorkspaceEntity 核对只清实际成员的持久记录。夹具默认删除环境变量 `DSH_HOME`；
 覆盖无变量时移走日志和清投影、错误变量不重定向删除/恢复/投影，以及层级过深/过浅和各级 symlink 拒绝。
@@ -310,7 +311,7 @@ canonical path、租约与归档+marker 门禁；macOS 排他移动不覆盖目�
 
 测试通过数和 SKIP 分开输出。Windows 跳过原 POSIX symlink/O_NOFOLLOW、缺锁拒绝、SIGKILL 场景和 mode 位断言，
 另跑无锁文件、命名信号量竞争/大小写、终止进程释放、junction 拒绝、注入移动的 sharing 重试及审计用例。
-macOS 跳过明确要求 Windows 的 6 项，不把注入错误的策略单元测试当作 Windows 原生验收。维护者已于 2026-11-25 在原生 Windows 的 DSH 桌面 GUI 验证通过第 4 期删除全流程（安装、侧栏入口、收进、恢复、彻底删除、清空）；该历史验收不覆盖 5.2 系统回收站；这 6 项原生用例和 5.2 Windows Shell 真机验收仍待执行。
+macOS 跳过明确要求 Windows 的 6 项，不把注入错误的策略单元测试当作 Windows 原生验收。维护者已于 2026-11-25 在原生 Windows 的 DSH 桌面 GUI 验证通过第 4 期删除全流程（安装、侧栏入口、收进、恢复、彻底删除、清空）；该历史验收不覆盖 5.2 系统回收站；这 6 项原生用例和 5.2 Windows 原生拒绝真机验收仍待执行。
 
 <a id="windows-self-check"></a>
 ## Windows self-check
@@ -361,13 +362,13 @@ macOS：
 4. 系统废纸篓不保证「放回原处」；可用系统操作将目录手动移回所记原 source 路径，验证内容仍在。系统恢复不自动补回被清的归档/工作区/marker，重新发现依赖 DSH 现有机制。
 5. 加载另一个测试会话持锁后清空，确认 busy 排队不移动；重启 DSH 后按原队列规则重试。对多个无锁测试条目清空，检查逐项移动及成功/排队/失败汇总。可在专用测试卷放置合成 home，与用户废纸篓不同卷时应明确拒绝、源完整；不为验证创建或删除日常会话。
 
-Windows：
+Windows（当前版本的预期是安全拒绝；尚未执行）：
 
-1. 在专用测试用户/测试环境运行 build/test/discovery（见 Windows self-check）；仅经另行授权启用 bundle，创建两个测试会话，记下原目录。确保源在固定本地卷且该卷回收站可用，记录系统回收站策略和可用容量。
-2. 单条「移入系统回收站」后核对原目录消失，系统回收站显示目录与原始位置信息；无确认/错误/进度弹窗。用系统「还原」验证内容回到原 source。插件已清记录不会自动补回。
-3. 测试同名目录的两条会话（不同 project），检查系统能区分并各自还原，不要求或推算 `$R…` 的实际目标名。测试含中文/空格路径；超长路径、UNC、可移动盘及挂载别名应拒绝并保留源。
-4. 打开一个测试会话制造真实 backend 信号量占用，确认排队及下次启动重试；另用短暂 deny-delete 句柄确认有界重试、每次复核门禁，耗尽后保留凭据，再次操作可完成。
-5. 批量清空确认分项结果；在隔离程序内模拟 Shell 返回非零/aborted，源在则重新过门禁，源不在则仅清记录。不要用真实业务目录进行断电/强杀测试。旧 staging/崩溃协议继续由合成临时 home 回归验证。
+1. 在独立 Windows VM / 专用测试用户运行上面的 build/test/discovery/pack 自检。不要安装 bundle 或改 profile。记录 OS/CPU、Node/Electron/DSH 版本、退出码与 PASS/SKIP；Node 的只读 seam 绿测不代替原生预检。
+2. 在测试用户固定本地卷创建无价值合成目录，写入中文/空格文件名、嵌套目录、多代日志与非空 payload；记录递归相对路径、大小、哈希及源 inode。用一个本地 Node 脚本 import `dist/system-trash.js`，调用 `new NativeSystemTrash().move(source, await lstat(source,{bigint:true}), async()=>{throw Error('unexpected mutation gate')})`，捕获错误后重新比较目录清单/哈希/inode。正常 bin 预检成功也必须是 ENOTSUP，不能调用 recheck；源完整保留、测试用户回收站无新增，无确认/进度/错误 UI。
+3. 仅在可销毁 VM 中分别设置回收站预算不足（合成目录超过预算）和禁用回收策略，再重复步骤 2。当前版本仍应拒绝：预检失败或 ENOTSUP；源完整、无系统回收站新增。这验证拒绝实现，不能验证未实现的 COM 成功路径。不要改日常用户策略。
+4. 对 UNC/超长/通配符/NUL 输入验证路径门禁；对可移动盘、挂载别名、无可用 bin 或跨设备验证预检拒绝。只使用合成路径。运行 Host seam 回归核对单条/重试/empty 为失败、intent 与归档/成员保留、不发 removed；已有 payload 的 legacy staging 保留。普通收进/恢复/提炼不受平台拒绝影响。
+5. 将来启用 COM 前须另立验收：官方契约证明不可回收时源保留；vtable 签名/GUID/槽位、stdcall、CoInitializeEx/CoUninitialize 配对、每个接口 Release、SUCCEEDED（含 S_FALSE）、PerformOperations HRESULT 与 GetAnyOperationsAborted、逐项失败、容量/禁用/取消/权限/子项失败都必须 fail-closed，且不 fallback。当前版本不应有可进入的 COM 删除路径；不能把未来清单写成本轮通过。
 
 回传 OS/CPU、Node/Electron/DSH 版本、退出码、系统回收站可见性/还原结果、是否出现授权/UI、审计阶段与原因即可；不回传会话正文。不要把仅 SKIP 的 discovery 或历史 GUI 验收写成 5.2 真机通过。
 
@@ -394,7 +395,7 @@ Windows：
 
 执行器用随机新 sessionId 创建任务，在 scoped setup 内挂载选择的 preset。restrict 空 allow 隐藏全局工具，最终 guard 拒绝所有工具执行（包括 preset 的 scoped 工具）；这是可信宿主插件环境中的限制，不是对恶意插件源码的沙箱。发送一条独立 prompt，不将源会话作为 fork seed，不赋予 parent 或工作区成员归属。等待 idle + completed 后读取最后非空 assistant 文本，严格解析 JSON `{type,body}`；type 为 experience / operations / skill-draft / requirements，body 非空 Markdown，提示词要求摘要、决策/证据、可复用步骤、边界和未决问题。不能保证模型内容正确，需要用户检查。
 
-输出为 Markdown，包括 Session ID、Title、Session time、Generated at、Agent preset、Mode、Distillation type 与正文。默认 `<源 cwd>/d-trash-distill/<YYYY-MM-DD>-<清洗后短id>-distill.md`（UTC 日期）；同名时追加 UUID，`wx` 排他创建，避免重试或另一 Host 覆盖已有文件。目录 0700/文件 0600（Windows 不承诺 ACL 等价），写失败清理本次新建的残缺产物，不删除任何源日志。崩溃不保证原子落盘，可能留下部分产物，重试另写新文件。
+输出为 Markdown，包括 Session ID、Title、Session time、Generated at、Agent preset、Mode、Distillation type 与正文。默认 `<源 cwd>/d-trash-distill/<YYYY-MM-DD>-<清洗后短id>-distill.md`（UTC 日期）；同名时追加 UUID，`wx` 排他创建，避免重试或另一 Host 覆盖已有文件。agent 前及返回后、任何 mkdir 前均重新查找最近现存父目录，校验 canonical、目录类型与 protectedHome 边界；创建后校验最终目录。失败只报告，不猜测删除目录。合成 executor 等待期间替换父目录的回归比较整个 protectedHome 条目集合，确认无新增空目录，并核对源哈希/原父目录内容；不能只靠源日志哈希证明此边界。这些路径检查不是 mkdir/open 之间的原子父目录锁，不承诺防住任意时刻的同用户改名。目录 0700/文件 0600（Windows 不承诺 ACL 等价），写失败清理本次新建的残缺产物，不删除任何源日志。崩溃不保证原子落盘，可能留下部分产物，重试另写新文件。
 
 | Config | 类型 / 默认值 | 行为 |
 | --- | --- | --- |

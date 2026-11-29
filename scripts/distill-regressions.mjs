@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { createHash } from 'node:crypto'
-import { mkdtemp, realpath, mkdir, readFile, writeFile, rm, readdir, symlink } from 'node:fs/promises'
+import { mkdtemp, realpath, mkdir, readFile, writeFile, rm, readdir, rename, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import TrashService, { Config } from '../dist/index.js'
@@ -128,6 +128,30 @@ await test('configured directory, unsafe output rejection and missing cwd diagno
       else await assert.rejects(f.trash.distillSession('a', 'p'), /Distill \[path\]/)
       assert.deepEqual(await f.hashes(), f.before)
     } finally { await f.close() }
+  }
+})
+await test('agent-wait parent replacement is rejected before mkdir; protected home gains no entries', async () => {
+  for (const nested of [false, true]) {
+    const started = barrier(), hold = barrier()
+    const f = await fixture({ directory: root => join(root, 'work', 'exports', ...(nested ? ['new', 'deeper'] : ['new'])),
+      executor: { async run() { started.resolve(); await hold.promise; return { type: 'experience', body: 'Result' } } } })
+    try {
+      const parent = join(f.cwd, 'exports'), original = join(f.cwd, 'original-exports')
+      await mkdir(parent); await writeFile(join(parent, 'keep.txt'), 'do not guess-delete')
+      const task = f.trash.distillSession('a', 'p')
+      await started.promise
+      // Audit logs have already been created by started/ok. Snapshot all home
+      // entries, not just source hashes: the old bug only created empty dirs.
+      const before = (await readdir(f.home, { recursive: true })).sort()
+      await rename(parent, original)
+      await symlink(f.home, parent, process.platform === 'win32' ? 'junction' : 'dir')
+      hold.resolve()
+      await assert.rejects(task, /Distill \[write\].*canonical directory/)
+      assert.deepEqual((await readdir(f.home, { recursive: true })).sort(), before)
+      assert.deepEqual(await f.hashes(), f.before)
+      assert.equal(await readFile(join(original, 'keep.txt'), 'utf8'), 'do not guess-delete')
+      assert.deepEqual((await readdir(f.cwd)).sort(), ['exports', 'original-exports'])
+    } finally { hold.resolve(); await f.close() }
   }
 })
 await test('production reader opens read only, closes on decode failure and never enters/resumes a Session', async () => {

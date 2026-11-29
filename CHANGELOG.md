@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows Move to system trash and Empty Trash now refuse native moves without changing session payloads, even when read-only bin preflight succeeds. The former Shell deletion path is removed: official `FOFX_RECYCLEONDELETE` documentation does not establish source preservation when recycling is unavailable. Path/volume/bin gates, correct ABI and retry receipts remain; seam regressions cover HRESULT success ranges, refusal, retries, batch failures and no removal notifications. Windows native refusal acceptance remains pending; no COM deletion is implemented.
+- macOS moves now bind the destination to an opened, identity-checked Trash directory and use exclusive `renameatx_np` relative to its handle. Synthetic-home native regressions replace the parent with a symlink or new directory and verify the payload reaches only the held directory. A concurrently renamed original directory may be outside the current system Trash UI.
+- Distillation rechecks the nearest existing output parent after the agent returns and before creating directories, then checks the final directory. Replacing that parent with a protected-home symlink during the agent wait is refused before adding entries there; regressions compare all home entries and source hashes. Rejected directories are not guessed at or deleted; checks are not an atomic filesystem transaction.
+
 ### Added
 
 - Trash rows now show a compact monospace session ID with the full ID on hover and one-click copying. Clipboard failures show a readable reason and select the full ID in a read-only field for manual copying. English/Chinese feedback, full IDs (including `im-link:` IDs), fallback, timed confirmation and unmount cleanup are covered by Client regressions; Host APIs and deletion behavior are unchanged.
@@ -17,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Sessions can now be moved to macOS Trash or Windows Recycle Bin, including Empty Trash, for system-level recovery. Same-volume native moves retain safety gates, retryable source-only intents and legacy staging recovery; unsupported platforms and cross-volume moves are refused without a copy/delete fallback. macOS uses no Finder automation and does not guarantee Put Back metadata. English/Chinese UI and docs are aligned; isolated regression coverage includes failures, crashes, busy queues, legacy receipts and batch summaries. Real system Trash/Recycle Bin GUI acceptance remains pending.
+- Sessions can now be moved to macOS Trash, including Empty Trash, for system-level recovery; Windows native moves are disabled pending a proven recycle-only contract. Same-volume native moves retain safety gates, retryable source-only intents and legacy staging recovery; unsupported platforms and cross-volume moves are refused without a copy/delete fallback. macOS uses no Finder automation and does not guarantee Put Back metadata. English/Chinese UI and docs are aligned; isolated regression coverage includes failures, crashes, busy queues, legacy receipts and batch summaries. Real macOS Trash GUI and Windows native refusal acceptance remain pending.
 
 - Documentation: the earlier phase 4 Windows GUI delete flow is recorded as maintainer-verified on 2026-11-25 (install, sidebar entry, Move to Trash, Restore, Delete forever and Empty Trash on native Windows). The six Windows-only native regression cases and the rc.2 Desktop GUI remain unrun; the compatibility tables, plan and project notes state that boundary.
 

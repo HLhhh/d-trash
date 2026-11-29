@@ -541,7 +541,7 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 ### 目标
 
 1. **sessionId 可见可复制**：回收站面板每行显示该会话的 sessionId，并能一键复制。
-2. **删除改走系统回收站**：「彻底删除 / 清空」不再直接物理删除日志，而是把会话目录**移入 macOS 废纸篓 / Windows 回收站**，由系统层面保留可恢复性。
+2. **删除改走系统回收站**：「彻底删除 / 清空」不再直接物理删除日志，而是把会话目录**移入 macOS 废纸篓 / Windows 回收站**，由系统层面保留可恢复性。评审三修复后 Windows 原生移动暂时 fail-closed 拒绝，不能把该目标当作当前 Windows 已交付能力。
 3. **提炼功能**：面板每行新增「提炼」按钮，用**指定 agent** 读取该会话内容，沉淀为经验 / 操作记录 / skill 草案 / 新需求。
 
 ### 实现顺序（由简单到复杂）
@@ -557,13 +557,14 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 #### 5.2 删除语义改为「移入系统回收站」— 已交付（2026-11-25）
 
 - 目标/范围：单条操作与清空均移走整个会话日志目录，随后清理 marker / 归档 / 当前工作区归属 / 投影缓存；不再直接物理删除。系统层面可恢复，插件不保证不可恢复，也无法感知系统回收站何时清空。
-- macOS：直接调用同卷 `renamex_np(RENAME_EXCL)`，目录进入 `~/.Trash/d-trash-<uuid>`；原子拒绝重名覆盖。不调用 Finder/osascript/Apple Events 或权限申请接口，访问被拒绝即失败；不保证「放回原处」元数据。原「优先 Finder、失败回退」方案**已废弃**，因为可能触发授权弹窗。
-- Windows：经 koffi 调用 `SHFileOperationW(FO_DELETE)`，flags 为 `FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT`；使用双 NUL UTF-16 绝对路径，同时检查返回码与 aborted。仅接受有同卷可用回收站的固定本地盘；拒绝 UNC、挂载别名、通配符和超长路径。Shell 保留来源信息，恢复能力受系统回收站策略影响。
+- macOS（评审三 M1 修复，2026-11-29，已交付）：以 `O_RDONLY|O_DIRECTORY|O_NOFOLLOW` 打开 `~/.Trash`，`fstat` 核对目录 dev/ino 与源设备，经最终源复核后以 `renameatx_np(AT_FDCWD, source, trashFd, basename, RENAME_EXCL)` 同卷移动；finally close。目录被并发改名/替换时只能落到已校验 dirfd 指向的目录，不能沿新 symlink 转移到其它目录；被改名的原目录可能不再是系统当前展示的废纸篓。不提供对同用户任意改名的系统展示保证。旧按目标父路径 `renamex_np` 的实现**已废弃**，因为会跟随被替换的父目录。不调用 Finder/osascript/Apple Events 或权限申请接口，访问被拒绝即失败；不保证「放回原处」元数据。原「优先 Finder、失败回退」方案**已废弃**，因为可能触发授权弹窗。
+- Windows（评审三 B1 修复，2026-11-29，已交付安全拒绝）：旧 `SHFileOperationW + FOF_ALLOWUNDO` **已废弃**，因为无法保证只回收。已查 [SetOperationFlags 官方契约](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-setoperationflags)：`FOFX_RECYCLEONDELETE` 指定回收，但未明确承诺不可回收时失败并保留完整源；`PreDeleteItem` 的 transfer 回收标志也仅为 if possible，不能补足证明。本轮不把缺失的保证推断成 fail-closed；按授权备选方案禁用 Windows 原生移动，不创建 COM 接口或排队/执行删除。保留固定本地卷、canonical 同设备 `$Recycle.Bin`、`SHQueryRecycleBinW`、非 UNC/挂载别名/通配符/NUL/长路径门禁及正确 stdcall/结构对齐；HRESULT 按有符号 32 位 SUCCEEDED 检查。即使预检通过也返回 ENOTSUP，源/intent/必要记录保留，无 fallback；收进、普通恢复、提炼和已无日志的记录清理仍可用。
 - 保留写租约、stat/realpath/dev/ino、归档+marker 门禁、持久 intent、最终复核、Windows 有界 sharing 重试、lock-busy 下次启动排队。移动成功后验证源已不存在，释放租约再清记录；不 unlink 活锁文件。
 - 新 intent 只持久化 `moving: true / source / dev / ino`，不记录系统目标。恢复时源仍在须身份相同，撤销未迁移 intent 后重新过完整门禁；源不在继续清记录，不猜测系统目标。旧 target/deleting/logsDeleted 凭据仍校验同 home 的兄弟 staging 和身份；剩余目录只移入系统回收站，部分旧 rm 丢锁仅凭 deleting 兼容。陌生 staging 不扫不猜。
 - 审计用 `moved-to-trash` 替代 `renamed / logs-deleted / delete-staged`（旧阶段**已废弃**）；保留其它门禁、释放、记录清理、幽灵记录及汇总阶段。中英 UI 改为「移入系统回收站」，说明系统恢复与 macOS Put Back 边界。
-- 隔离验收：可注入接口将目录移入临时模拟回收站；覆盖成功/失败/移动前后中断/真实 SIGKILL/写锁排队/旧凭据/跨卷拒绝/不支持平台/清空汇总，保留原路径竞态与 UI 回归；macOS 原生 rename ABI 仅使用注入的临时用户目录，绝不写真实 `~/.Trash`。build/test/安装版 rc.5 discovery/pack dry-run 的本轮结果见本地 `CODEX_P5_2.md`；5.2 macOS/Windows 系统回收站 GUI 验收尚未进行，步骤见 DETAIL。
-- 明确不做：不 copy 跨卷、不提供物理删除旁路、不改 DSH 核心/profile、不安装 bundle、不碰真实会话，不动 5.1 / 5.3。
+- 隔离验收：可注入接口将目录移入临时模拟回收站；覆盖成功/失败/移动前后中断/真实 SIGKILL/写锁排队/旧凭据/跨卷拒绝/不支持平台/清空汇总，保留原路径竞态与 UI 回归；macOS 原生 rename ABI 仅使用注入的临时用户目录，绝不写真实 `~/.Trash`。build/test/安装版 rc.5 discovery/pack dry-run 的本轮结果见本地 `CODEX_P5_2.md`；历史 5.2 macOS/Windows 系统回收站 GUI 验收未进行；当前 macOS GUI / Windows 原生拒绝步骤见 DETAIL。
+- 评审三验收：真实 macOS 临时 home 的 dirfd 移动覆盖 `.Trash` 被改名后替换为 symlink / 新目录及最终门禁失败重试；Windows 只读预检 seam 覆盖 HRESULT 成功范围、路径/卷门禁、预检成功仍拒绝，以及 Host 重试/清空保留源与 intent、不发 removed。build/test/安装版 rc.5 discovery/pack dry-run，证据见本地 `CODEX_REVIEW3FIX.md`；未做 Windows 原生复验，不把拒绝路径写成 COM 回收成功。
+- 明确不做：不 copy 跨卷、不提供物理删除旁路、不实现未经证明安全的 Windows COM 删除、不改 DSH 核心/profile、不安装 bundle、不碰真实会话与真实系统回收站，不动 5.1。
 
 #### 5.3 提炼功能 — 已交付（2026-11-26，隔离验收）
 
@@ -572,6 +573,7 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 - 模型来源：preset 是插件组合，不保证自带模型。沿用原生新会话的公开 `agentDefaultModel.currentSelection()` 提供 provider/model/effort，传给独立 Agent；不调用私有接口、不硬编码模型、不把 `ctx.llm` 补全伪装成 agent。`agentPresets.list()` 的非 broken 行提供 id / name（缺名用 id，内置名不另造一份翻译）。缺执行/默认模型服务时提供明确的手动提示词导出；真实运行失败仍按阶段报错，不偷偷降级为成功。
 - 读取：`sessionPersistence.open(id,'read',{signal})` → `handle.read()` → detached `Session.create(...).deriveMessages()` → role/content JSON 转录 → finally close；不进 SessionStore、不 restore/resolveAgent/resume、不获取源写租约、不读附件/工作区文件或 provider replay state。JSONL 路径由 stat 校验并反推 home；现实现要求有可靠 JSONL home。超过 2 百万字符或空转录拒绝，不静默截断。
 - 执行：仅新任务会话持有其自己的写租约；所选 preset 在独立 scoped context 挂载，`tools.restrict({allow:[]})` 加最终 `tools.guard` 拒绝所有工具执行。`Agent.send(message,'next-turn',true)` 后等 `whenIdle()`，核对 `turn/end` 为 completed，从最后非空 assistant 文本解析 `{type,body}`；类型限经验/操作记录/skill 草案/新需求。结束 dispose owned handle。独立任务日志由宿主保留，不自动删除，也不把其结果作为新的交付聊天。
+- 评审三 m1 修复（2026-11-29，已交付）：在 agent 前、agent 返回后且任何 mkdir 前，重新寻找最近现存父目录，核对 canonical/目录类型与 protectedHome 边界；mkdir 后再核对最终目录。拒绝时不猜测删除目录。合成 executor 等待期间将父目录换为 protectedHome symlink/junction，回归断言 home 全部条目无新增、源哈希与原父目录内容保留；该检查不是所有文件系统调用间的原子父目录锁。
 - 产出：schemastery `Config.distillDir`（空串默认源会话 cwd 下 `d-trash-distill`；可配绝对目录）。缺 cwd 需配置；拒绝相对目录、非 canonical 路径及 DSH home 内目录。文件含源 id/标题/源时间/生成时间/preset/mode/提炼类型/结构化正文；默认 `<date>-<shortid>-distill.md`，重名加 UUID，排他创建保留已有文件。手动文件显式标 prompt / 尚未运行模型，包含可发送的提示词。
 - 并发/失败：新增 Remote `distillSession(sessionId,agentPresetId)`、`listDistillAgents()`。复用按 sessionId 串行与 purge/empty 全局边界，不修改 5.1/5.2 行为；不同会话可并发。gate/read/path/agent/write 错误含 sessionId，可重新读取与执行；五分钟超时/卸载 abort，接纳队列取消后收敛再关 domain，迟到 read/factory 资源最终关闭。不是持久任务队列，退出不自动续跑。审计 action=distill，started/completed/failed，best effort；手动 completed 的 reason=prompt。
 - 验收：build/test/安装版 rc.5 discovery/pack dry-run；注入 reader/executor 覆盖成功、读取/agent 失败重试、并发隔离、只读哈希、持源写锁仍可提炼、卸载、真实 scoped 工具拒绝、双语选择/进度/结果路径。安装版真实 Registry/roster/default-model 服务和生产适配器由合成 factory/mount 验证，JSONL/Session 读取为真实实现。**未调用真实模型，未完成真实 preset 挂载+模型的端到端或 GUI/Windows 复验**；详情和证据见 DETAIL 与本地 CODEX_P5_3.md。
@@ -587,7 +589,7 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 
 | 问题 | 结论 |
 | --- | --- |
-| 5.2 是否保留直接物理删除 | **不保留**。「彻底删除 / 清空」只移入系统回收站（macOS 废纸篓 / Windows 回收站）；插件只管把自己的 marker / 归档 / 归属 / 投影缓存清掉，不再直接 `rm` |
+| 5.2 是否保留直接物理删除 | **不保留**。「彻底删除 / 清空」只移入系统回收站（当前 macOS 废纸篓；Windows 原生移动安全拒绝）；插件只管把自己的 marker / 归档 / 归属 / 投影缓存清掉，不再直接 `rm` |
 | 5.3 提炼产出形态 | **写成 Markdown 文件**（路径可配置，默认源会话 cwd 下 `d-trash-distill`）；不把结果交付为新聊天；执行所需独立任务会话由宿主保存 |
 | 5.3 agent 如何指定 | **每次点击时选择**（面板里点「提炼」→ 选择 agent → 执行），不做全局固定配置 |
 

@@ -20,10 +20,12 @@ DSH 插件 bundle：给会话加「收进回收站」动作，把历史对话收
 
 1. 回收站状态**只能经 Host `TrashService` 写入**，UI 不得直接改集合。
 2. **三态非对称**：可观测回收站 **`trash = marker ∩ archived`**；原生「归档」**不碰** marker 集合。原生取消归档不经过插件锁，所以持久 marker 允许短暂滞留，由 Host `listTrash` 对账清理。`trashSession` 写 marker 前后都校验归档，发现已取消归档则删 marker 并报错。旧的「持久集合始终 trash ⇒ archived」表述**已废弃**（第二轮评审 B1：插件无法约束原生交错写入）；这不授权修改原生行为。
-3. 当前「移入系统回收站 / 清空」把本地会话日志目录移入 macOS 废纸篓 / Windows 回收站，可在系统层面恢复；插件不保证不可恢复，也无法感知用户何时清空系统回收站。第 4 期「彻底删除 = 物理删除、不可恢复」**已废弃**（第 5.2 期改为系统回收站）；第 1–3 期旧逻辑移除实现也已废弃。普通收进/恢复仍保留日志与原工作区位置。附件、工作区文件、worktree、产物、服务端日志、备份及其它插件快照均保留。
-4. 移入系统回收站只经 Host；`stat` 定位并反推 home，不读环境变量 `DSH_HOME`；realpath/dev/ino 校验、backend 兼容写租约（POSIX：既有 `session.lock` 官方 flock；Windows：同名内核信号量，无文件足迹）→ 持久「已开始移动 + source」intent/最终复核 → 同卷整体移入系统回收站 → close，持锁不得 unlink 锁文件。macOS 直接排他 rename 到 `~/.Trash/<唯一名>`，不用 Finder/osascript，不请求 TCC/Finder 授权，不保证 Put Back 元数据；Windows 经 koffi 调用 `SHFileOperationW + FOF_ALLOWUNDO`。其它平台、跨卷明确拒绝，不作 copy 或物理删除兜底。旧 staging 凭据仍验证并恢复，剩余目录也只移入系统回收站；旧 rename→close→rm 流程**已废弃**。源仍在则验证身份、撤销未迁移 intent 并重新过门禁；源不在才清必要记录。detach 只针对当前含该 session 的工作区并记录实际尝试，失败逐项汇总。失败保留 marker 内的 purge 凭据，下次 purge/empty 恢复。待清理诊断记录可带 `purgePending` 独立于归档展示，不属于普通 trash 交集；不得被 list 对账、restore 或 re-trash 丢弃。无凭据的暂存目录不猜测移动或删除。
+3. 当前「移入系统回收站 / 清空」把本地会话日志目录移入 macOS 废纸篓，可在系统层面恢复；Windows 原生移动因尚未证明 recycle-only 失败语义而 fail-closed 拒绝，保留源与凭据，不执行 COM 删除；插件不保证不可恢复，也无法感知用户何时清空系统回收站。第 4 期「彻底删除 = 物理删除、不可恢复」**已废弃**（第 5.2 期改为系统回收站）；第 1–3 期旧逻辑移除实现也已废弃。普通收进/恢复仍保留日志与原工作区位置。附件、工作区文件、worktree、产物、服务端日志、备份及其它插件快照均保留。
+4. 移入系统回收站只经 Host；`stat` 定位并反推 home，不读环境变量 `DSH_HOME`；realpath/dev/ino 校验、backend 兼容写租约（POSIX：既有 `session.lock` 官方 flock；Windows：同名内核信号量，无文件足迹）→ 持久「已开始移动 + source」intent/最终复核 → 同卷整体移入系统回收站 → close，持锁不得 unlink 锁文件。macOS 以 `O_DIRECTORY|O_NOFOLLOW` 打开 `.Trash`，fstat 核对 dev/ino/设备后以 dirfd 为目标调用 `renameatx_np(RENAME_EXCL)` 并 finally close，父目录替换不得重定向目标；被改名的原目录不保证仍由系统展示。不用 Finder/osascript，不请求 TCC/Finder 授权，不保证 Put Back 元数据。Windows 只保留原路径/卷/bin 只读预检（stdcall、Win32 pack(1)/Win64 自然对齐、SUCCEEDED），即使成功也明确拒绝；官方 `FOFX_RECYCLEONDELETE` 文档不足以证明不可回收时保留源，不加入未经证明安全的 COM 删除路径。其它平台、跨卷明确拒绝，不作 copy 或物理删除兜底。旧 staging 凭据仍验证并恢复，剩余目录也只移入系统回收站；旧 rename→close→rm 流程**已废弃**。源仍在则验证身份、撤销未迁移 intent 并重新过门禁；源不在才清必要记录。detach 只针对当前含该 session 的工作区并记录实际尝试，失败逐项汇总。失败保留 marker 内的 purge 凭据，下次 purge/empty 恢复。待清理诊断记录可带 `purgePending` 独立于归档展示，不属于普通 trash 交集；不得被 list 对账、restore 或 re-trash 丢弃。无凭据的暂存目录不猜测移动或删除。
 5. **不修改**原生归档/置顶按钮与行为，只新增入口。
 6. 持久操作日志路径为 stat/source 反推的 `<home>/logs/trash.log`，JSONL 字段 `ts/action/sessionId/stage/result/reason`；best effort，不是 purge 凭据。不得因日志失败改变主操作结果；投影缓存失败仅 warning，索引依赖已有同步，不扩大清理范围。
+
+7. 提炼在 agent 前、返回后且任何 mkdir 前重新校验最近现存父目录（canonical、目录类型、protectedHome 外），创建后校验最终目录；失败只报告，不猜删目录。这不是对任意并发路径替换的原子文件系统事务。
 
 ## 授权边界
 

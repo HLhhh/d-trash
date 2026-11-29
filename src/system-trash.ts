@@ -1,5 +1,5 @@
-import type { BigIntStats } from 'node:fs'
-import { lstat, mkdir } from 'node:fs/promises'
+import { constants, type BigIntStats } from 'node:fs'
+import { lstat, mkdir, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, win32 } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -14,72 +14,95 @@ export function requireSameDevice(source: Pick<BigIntStats, 'dev'>, destination:
   if (source.dev !== destination.dev) throw Object.assign(new Error('System trash is on another volume; copying is not supported'), { code: 'EXDEV' })
 }
 
+/** HRESULT is a signed 32-bit LONG, including when a test supplies uint32. */
+export const hresultSucceeded = (result: number): boolean => (result | 0) >= 0
+
+/** Read-only seam. No implementation of this interface can authorize a move. */
+export interface WindowsTrashPreflight {
+  volumePath(source: string): string
+  driveType(volume: string): number
+  inspectBin(path: string): Promise<{ canonical: boolean; identity: BigIntStats }>
+  queryBin(volume: string): number
+}
+
+async function nativeWindowsPreflight(): Promise<WindowsTrashPreflight> {
+  const koffi = (await import('koffi')).default
+  const kernel = koffi.load('kernel32.dll'), shell = koffi.load('shell32.dll')
+  const volumePath = kernel.func('__stdcall', 'GetVolumePathNameW', 'int', ['str16', 'void*', 'uint'])
+  const driveType = kernel.func('__stdcall', 'GetDriveTypeW', 'uint', ['str16'])
+  // Preserve shellapi.h's Win32 pack(1), Win64 natural alignment.
+  const struct = koffi.sizeof('void*') === 4 ? koffi.pack : koffi.struct
+  const infoType = struct({ cbSize: 'uint', i64Size: 'int64', i64NumItems: 'int64' })
+  const query = shell.func('__stdcall', 'SHQueryRecycleBinW', 'long', ['str16', koffi.inout(koffi.pointer(infoType))])
+  return {
+    volumePath(source) {
+      const buffer = Buffer.alloc(520)
+      if (!volumePath(source, buffer, 260)) throw new Error('Cannot determine source volume')
+      return buffer.toString('utf16le').split('\0')[0]!
+    },
+    driveType: volume => driveType(volume),
+    async inspectBin(path) { return { canonical: await isCanonicalPath(path), identity: await lstat(path, { bigint: true }) } },
+    queryBin(volume) {
+      return query(volume, { cbSize: koffi.sizeof(infoType), i64Size: 0, i64NumItems: 0 })
+    },
+  }
+}
+
 /** Native bindings are lazy; unsupported platforms never load an FFI library. */
 export class NativeSystemTrash implements SystemTrash {
   constructor(private readonly platform: NodeJS.Platform = process.platform,
-    private readonly userHome: () => string = homedir) {}
+    private readonly userHome: () => string = homedir,
+    private readonly windowsPreflight: () => Promise<WindowsTrashPreflight> = nativeWindowsPreflight) {}
 
   async move(source: string, identity: BigIntStats, recheck: () => Promise<void>): Promise<void> {
     if (this.platform !== 'darwin' && this.platform !== 'win32') throw new Error(`System trash is unsupported on ${this.platform}`)
+    if (this.platform === 'win32') {
+      // Keep the conservative path/volume gates, even while mutation is disabled.
+      if (!/^[A-Za-z]:\\/.test(source) || /[\0*?]/.test(source) || source.length >= 260) throw new Error('System trash requires a local absolute Windows path below MAX_PATH')
+      const api = await this.windowsPreflight()
+      const volume = api.volumePath(source)
+      if (api.driveType(volume) !== 3) throw new Error('System trash requires a fixed local volume')
+      const bin = win32.join(volume, '$Recycle.Bin')
+      const before = await api.inspectBin(bin)
+      if (!before.canonical || !before.identity.isDirectory()) throw new Error('System recycle bin is unavailable')
+      requireSameDevice(identity, before.identity)
+      if (win32.parse(source).root.toLowerCase() !== volume.toLowerCase()) throw new Error('Mounted-volume aliases are not supported')
+      if (!hresultSucceeded(api.queryBin(volume))) throw new Error('System recycle bin is unavailable on the source volume')
+      const after = await api.inspectBin(bin)
+      requireSameDevice(identity, after.identity)
+      if (!after.canonical || !after.identity.isDirectory() || after.identity.ino !== before.identity.ino) throw new Error('System recycle bin path changed')
+      // SetOperationFlags documents a recycle request, not source preservation
+      // when recycling is impossible. Until that contract is proven, fail closed.
+      // No COM interface is acquired, queued, or executed; no destructive fallback.
+      throw Object.assign(new Error('Windows system trash is disabled: recycle-only failure semantics are not proven; source retained'), { code: 'ENOTSUP' })
+    }
     const koffi = (await import('koffi')).default
-    if (this.platform === 'darwin') {
-      const home = this.userHome()
-      if (!await isCanonicalPath(home)) throw new Error('Unsafe user home')
-      const trash = join(home, '.Trash')
-      await mkdir(trash, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error })
-      if (!await isCanonicalPath(trash) || !(await lstat(trash)).isDirectory()) throw new Error('Unsafe system trash directory')
-      const destination = await lstat(trash, { bigint: true })
-      requireSameDevice(identity, destination)
-      const target = join(trash, `d-trash-${randomUUID()}`)
-      // RENAME_EXCL is atomic no-replace, including an empty directory collision.
-      // No Finder, Apple Events, osascript, or permission-request API is called.
+    const home = this.userHome()
+    if (!await isCanonicalPath(home)) throw new Error('Unsafe user home')
+    const trash = join(home, '.Trash')
+    await mkdir(trash, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error })
+    if (!await isCanonicalPath(trash)) throw new Error('Unsafe system trash directory')
+    const destination = await lstat(trash, { bigint: true })
+    if (!destination.isDirectory()) throw new Error('Unsafe system trash directory')
+    requireSameDevice(identity, destination)
+    // Pin the checked directory. A later parent rename/symlink replacement must
+    // never redirect this operation into a different directory.
+    const handle = await open(trash, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+    try {
+      const held = await handle.stat({ bigint: true })
+      if (!held.isDirectory() || held.dev !== destination.dev || held.ino !== destination.ino) throw new Error('System trash identity changed')
+      requireSameDevice(identity, held)
+      const name = `d-trash-${randomUUID()}`
       const lib = koffi.load('/usr/lib/libSystem.B.dylib')
-      const rename = lib.func('int renamex_np(const char *oldpath, const char *newpath, unsigned int flags)')
-      if (!await isCanonicalPath(trash)) throw new Error('System trash directory changed')
-      const current = await lstat(trash, { bigint: true })
-      if (current.dev !== destination.dev || current.ino !== destination.ino) throw new Error('System trash identity changed')
+      const rename = lib.func('int renameatx_np(int fromfd, const char *from, int tofd, const char *to, unsigned int flags)')
       await recheck()
-      if (rename(source, target, 0x4) !== 0) {
+      // Darwin AT_FDCWD=-2; RENAME_EXCL=0x4 atomically rejects collisions.
+      // The target is a basename relative to the held fd, never a path via .Trash.
+      if (rename(-2, source, handle.fd, name, 0x4) !== 0) {
         const errno = koffi.errno()
-        throw Object.assign(new Error(`Move to system trash failed (renamex_np errno ${errno})`),
+        throw Object.assign(new Error(`Move to system trash failed (renameatx_np errno ${errno})`),
           { code: errno === 18 ? 'EXDEV' : 'ETRASH' })
       }
-      return
-    }
-    // SHFileOperation has MAX_PATH / wildcard semantics. Never pass an alias,
-    // wildcard, MULTI_SZ injection or UNC path that can bypass the local bin.
-    if (!/^[A-Za-z]:\\/.test(source) || /[\0*?]/.test(source) || source.length >= 260) throw new Error('System trash requires a local absolute Windows path below MAX_PATH')
-    const kernel = koffi.load('kernel32.dll'), shell = koffi.load('shell32.dll')
-    const volumePath = kernel.func('__stdcall', 'GetVolumePathNameW', 'int', ['str16', 'void*', 'uint'])
-    const driveType = kernel.func('__stdcall', 'GetDriveTypeW', 'uint', ['str16'])
-    const rootBuffer = Buffer.alloc(520)
-    if (!volumePath(source, rootBuffer, 260)) throw new Error('Cannot determine source volume')
-    const volume = rootBuffer.toString('utf16le').split('\0')[0]!
-    if (driveType(volume) !== 3) throw new Error('System trash requires a fixed local volume')
-    const bin = join(volume, '$Recycle.Bin')
-    if (!await isCanonicalPath(bin) || !(await lstat(bin)).isDirectory()) throw new Error('System recycle bin is unavailable')
-    requireSameDevice(identity, await lstat(bin, { bigint: true }))
-    if (win32.parse(source).root.toLowerCase() !== volume.toLowerCase()) throw new Error('Mounted-volume aliases are not supported')
-    // shellapi.h uses pack(1) on Win32, natural alignment on Win64.
-    const struct = koffi.sizeof('void*') === 4 ? koffi.pack : koffi.struct
-    const infoType = struct({ cbSize: 'uint', i64Size: 'int64', i64NumItems: 'int64' })
-    const query = shell.func('__stdcall', 'SHQueryRecycleBinW', 'long', ['str16', koffi.inout(koffi.pointer(infoType))])
-    const info = { cbSize: koffi.sizeof(infoType), i64Size: 0, i64NumItems: 0 }
-    if (query(volume, info) !== 0) throw new Error('System recycle bin is unavailable on the source volume')
-    const operationType = struct({ hwnd: 'void*', wFunc: 'uint', pFrom: 'void*', pTo: 'void*',
-      fFlags: 'uint16', fAnyOperationsAborted: 'int', hNameMappings: 'void*', lpszProgressTitle: 'void*' })
-    const perform = shell.func('__stdcall', 'SHFileOperationW', 'int', [koffi.inout(koffi.pointer(operationType))])
-    const operation = { hwnd: null, wFunc: 3, pFrom: Buffer.from(`${source}\0\0`, 'utf16le'), pTo: null,
-      fFlags: 0x40 | 0x10 | 0x400 | 0x4, fAnyOperationsAborted: 0, hNameMappings: null, lpszProgressTitle: null }
-    requireSameDevice(identity, await lstat(bin, { bigint: true }))
-    if (!await isCanonicalPath(bin)) throw new Error('System recycle bin path changed')
-    await recheck()
-    const result = perform(operation)
-    if (result !== 0 || operation.fAnyOperationsAborted) {
-      const reason: Record<number, string> = { 5: 'Access denied', 32: 'Sharing violation', 0x75: 'Operation cancelled',
-        0x78: 'Source access denied', 0x79: 'Path too long', 0x85: 'File too large' }
-      throw Object.assign(new Error(`SHFileOperationW failed (${result}: ${reason[result] ?? 'Shell operation failed'}; aborted=${operation.fAnyOperationsAborted})`),
-        { code: result === 32 ? 'EBUSY' : [5, 0x78].includes(result) ? 'EACCES' : result === 145 ? 'ENOTEMPTY' : 'ETRASH' })
-    }
+    } finally { await handle.close() }
   }
 }

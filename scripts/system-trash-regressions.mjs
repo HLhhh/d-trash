@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fixture } from './phase4-fixture.mjs'
 import { NativeSystemTrash, requireSameDevice } from '../dist/system-trash.js'
@@ -155,7 +155,7 @@ await test('empty summarizes moved, failed and lock-busy queued items independen
 
 if (process.platform === 'darwin') await test('macOS native exclusive rename uses only injected temporary user home', async f => {
   await f.create()
-  // Exercises renamex_np ABI in a temporary .Trash, never the real ~/.Trash.
+  // Exercises renameatx_np dirfd ABI in a temporary .Trash, never the real ~/.Trash.
   const home = join(f.home, 'synthetic-user')
   await mkdir(home)
   f.trash.purger.systemTrash = new NativeSystemTrash('darwin', () => home)
@@ -164,5 +164,43 @@ if (process.platform === 'darwin') await test('macOS native exclusive rename use
   assert.match(name, /^d-trash-/)
   assert.equal(await readFile(join(home, '.Trash', name, 'session.v4.jsonl'), 'utf8'), 'SYNTHETIC TEST LOG ONLY\n')
 })
-else console.log('SKIP: system-trash macOS native exclusive rename (requires macOS; Windows Shell requires manual acceptance)')
+else console.log('SKIP: system-trash macOS native exclusive rename (requires macOS; Windows native moves are disabled)')
+if (process.platform === 'darwin') {
+  for (const replacement of ['symlink', 'directory']) await test(`macOS dirfd survives destination parent replacement by ${replacement}`, async f => {
+    await f.create()
+    const home = join(f.home, 'synthetic-user'), outside = join(f.home, 'outside')
+    const trash = join(home, '.Trash'), held = join(home, 'original-trash')
+    await mkdir(trash, { recursive: true }); await mkdir(outside)
+    const destination = await lstat(trash, { bigint: true })
+    const source = f.directory('a'), identity = await lstat(source, { bigint: true })
+    const native = new NativeSystemTrash('darwin', () => home)
+    await native.move(source, identity, async () => {
+      await rename(trash, held)
+      if (replacement === 'symlink') await symlink(outside, trash)
+      else await mkdir(trash)
+    })
+    await absent(source)
+    assert.equal((await lstat(held, { bigint: true })).ino, destination.ino)
+    assert.deepEqual(await readdir(outside), [])
+    assert.deepEqual(await readdir(trash), [])
+    const [name] = await readdir(held)
+    assert.match(name, /^d-trash-/)
+    const moved = join(held, name)
+    assert.equal((await lstat(moved, { bigint: true })).ino, identity.ino)
+    assert.equal(await readFile(join(moved, 'session.v4.jsonl'), 'utf8'), 'SYNTHETIC TEST LOG ONLY\n')
+    assert.equal(await readFile(join(moved, 'session.v3.jsonl.zstd'), 'utf8'), 'SYNTHETIC OLDER GENERATION')
+    assert.equal(await readFile(join(moved, 'session.lock'), 'utf8'), '')
+  })
+  await test('macOS failed final gate preserves payload and closes its pinned directory before retry', async f => {
+    await f.create()
+    const home = join(f.home, 'synthetic-user'); await mkdir(home)
+    const source = f.directory('a'), identity = await lstat(source, { bigint: true })
+    const native = new NativeSystemTrash('darwin', () => home)
+    await assert.rejects(native.move(source, identity, async () => { throw Error('final gate failed') }), /final gate failed/)
+    assert.equal(await readFile(f.log('a'), 'utf8'), 'SYNTHETIC TEST LOG ONLY\n')
+    assert.deepEqual(await readdir(join(home, '.Trash')), [])
+    await native.move(source, identity, async () => {})
+    await absent(source)
+  })
+} else console.log('SKIP: system-trash macOS dirfd destination races and final-gate retry (requires macOS)')
 console.log(`PASS: system-trash ${passed} scenarios; real system trash untouched`)

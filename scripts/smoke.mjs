@@ -327,3 +327,5 @@ await import('./deferred-regressions.mjs')
 await import('./reappear-regressions.mjs')
 
 await import('./distill-regressions.mjs')
+
+await import('./review3fix-regressions.mjs')

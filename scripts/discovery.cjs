@@ -339,6 +339,7 @@ async function main() {
   await import('./deferred-regressions.mjs')
   await import('./reappear-regressions.mjs')
   await import('./distill-regressions.mjs')
+  await import('./review3fix-regressions.mjs')
   assert.deepEqual(hashes(), before, 'Protected documents and real profile files must remain unchanged')
   console.log('PASS: installed resolver, Typert scan/cache, real Loader/ClientModules, Gateway inject reproduction and slot RPC lifecycle; profile unchanged')
 }
