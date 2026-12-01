@@ -19,7 +19,7 @@ Long session histories make the sidebar hard to navigate. Native archiving hides
 - **Move to system trash** after confirmation; move the whole local session log directory to macOS Trash, then clean necessary registry records. Windows native moves currently refuse safely and retain the source and retry receipt.
 - **Queue busy sessions** for automatic system-trash move retries after restarting DSH; Restore cancels the queue.
 - **Empty Trash** across workspaces, with separate moved, queued, and failed counts.
-- **Distill** a trashed conversation with a preset chosen for each run, saving a Markdown document without changing the source session.
+- **Distill before moving**: optionally use DSH context compaction to save the session core as Markdown, then move it to Trash.
 - **Audit operations** in a local JSONL log, with stages and failure reasons.
 
 The global panel lists sessions newest first, with titles, current workspaces, and English/Chinese UI text.
@@ -48,32 +48,32 @@ These instructions do not assume an npm release; do not use a bare `d-trash` reg
 
 | Entry | Action |
 | --- | --- |
-| Session context menu → Move to Trash | Archive the session and add a Trash marker |
-| Session row → hover trash icon | Move the session to Trash |
+| Session context menu → Move to Trash | Choose Distill and move to trash, Move directly, or Cancel |
+| Session row → hover trash icon | Show the same three choices before moving |
 | Left sidebar → Trash | Open the global recycle bin panel |
 | Panel → Restore | Return a session to the normal session list |
 | Panel → Move to system trash | Confirm moving that session's local logs to system trash |
 | Panel → Empty Trash | Confirm moving all Trash sessions to system trash |
-| Panel → Distill | Choose an agent preset, run a read-only task, then show the Markdown file path |
+| Before moving → Distill and move to trash | Save Markdown in `<session cwd>/d-trash-distill` (or `distillDir`), then archive and add the marker |
 | Panel → Refresh | Reload the list and workspace projection |
 
 Deletion requires inline confirmation; Cancel or Escape dismisses it. A queued session shows “Pending move to system trash (automatically retries after restarting DSH)”. Restore cancels its queue and keeps it archived in Trash with its logs and workspace membership; a later Restore uses the ordinary unarchive behavior. Once moving to system trash has started and a purge receipt exists, Restore is disabled. On macOS, retry Move to system trash to finish cleanup. On Windows, native moves remain disabled and the source/receipt is retained; retrying does not bypass that refusal.
 
 ## Distillation
 
-Click **Distill** on a Trash row, choose a host agent preset, and start. DSH runs the selected preset with its **default model** in a separate task session; all tool execution is denied. The source is read through a read-only persistence handle, never resumed or write-locked by this operation, and keeps its marker, archive and workspace membership. The separate task has its own normal storage/lease and its logs are retained by DSH.
+Click **Move to Trash** in the session menu or hover action. The dialog asks **“Distill the core of this session first?”** with **Distill and move to trash / Move directly / Cancel**. Escape or clicking outside cancels before execution. Move directly uses the existing archive/marker operation without compaction. There is no Distill button or agent selector in the Trash panel.
 
-Results include the source ID/title/time, generation time, preset, type (experience, operations, skill draft or requirements) and structured Markdown. The default is **`<source session cwd>/d-trash-distill/<date>-<shortid>-distill.md`**; existing files are retained with a unique suffix for later runs. **Show file path** selects the full path to copy into your editor or file manager. Progress and staged failures appear inline; choose again to retry. Tasks time out after five minutes and are cancelled on Host unload.
+Distillation resolves the session's own live agent and uses DSH context compaction with its existing model and policy. It saves this run's text summary as Markdown **before** moving the session to Trash. DSH may load the session and writes its normal compaction lifecycle, summary and surface replacement; the plugin makes no other session changes before moving. It sends no extra transcript prompt and creates no separate task session.
+
+The Markdown contains session ID/title/time, generation time and the session core. Default output: **`<source session cwd>/d-trash-distill/<date>-<shortid>-distill.md`** (UTC date); repeated names gain a unique suffix. Progress appears in the dialog. Missing services, busy/no useful range, model/resolve failures, timeout or file errors explicitly stop the flow. Retry, Cancel, or choose **Still move directly**; failures never silently move the session or create a placeholder summary. A saved file remains if the later move fails, and its path appears with that error. Saved files also remain listed at the top of the Trash panel until the Client reloads; select a path to copy it.
 
 | Host config | Default | Meaning |
 | --- | --- | --- |
 | `distillDir` | `""` | Empty uses the source session cwd plus `d-trash-distill`; otherwise an absolute directory. Required if the source has no cwd. Symlink/noncanonical paths and output under DSH’s persistence home are refused. |
 
-The output parent is revalidated after the agent returns and before any directory creation, and the final directory is checked afterward. A parent replaced by a symlink during the agent wait is refused before creating entries under the protected persistence home; rejected directories are never guessed at or deleted. These checks are not an atomic filesystem transaction against arbitrary concurrent renames.
+Output parents are checked before resolving/compacting, after compaction and before directory creation; the final directory is checked afterward. Rejected directories are never guessed at or deleted. These checks are not an atomic filesystem transaction against arbitrary concurrent renames. Tasks time out after five minutes and receive cancellation on Host unload; the shared source agent is not destroyed. A failed file write does not roll back DSH's own compaction records. Review generated content before reuse.
 
-If agent/preset/default-model services are unavailable, **Export a prompt (manual)** saves a clearly labelled prompt with the transcript for you to send yourself. No model is run in manual mode. Agent failures do not silently fall back. Pending cleanup rows cannot be distilled. Empty or very large transcripts are refused; provider context limits can be lower than the two-million-character input limit. Generated content needs review.
-
-The integration was researched and probed against installed rc.5 with synthetic data and injected execution. No real model, real preset Loader run, Desktop GUI or Windows acceptance was performed; this does not extend the existing rc.2/rc.5 compatibility boundary. See [technical details and manual acceptance](./docs/DETAIL.md#p53-manual-acceptance).
+Installed rc.5 signatures and synthetic regressions were verified with injected compaction/resolution, real JSONL metadata reads, and the actual backend's busy/no-range gates. No real model, live-controller end-to-end, Desktop GUI or Windows acceptance was performed. The new compaction contract was checked on rc.5; this does not extend the existing rc.2/rc.5 compatibility boundary. See [technical details and manual acceptance](./docs/DETAIL.md#p53-manual-acceptance).
 
 ## How it works
 

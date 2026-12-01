@@ -5,21 +5,14 @@ import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-
 
 let d_trash_trash_distillSession_parameter_0$schema$value
 const d_trash_trash_distillSession_parameter_0$schema = () => (d_trash_trash_distillSession_parameter_0$schema$value ??= z.string())
-let d_trash_trash_distillSession_parameter_1$schema$value
-const d_trash_trash_distillSession_parameter_1$schema = () => (d_trash_trash_distillSession_parameter_1$schema$value ??= z.string())
 let d_trash_trash_distillSession_result$schema$value
 const d_trash_trash_distillSession_result$schema = () => (d_trash_trash_distillSession_result$schema$value ??= z.object({
   'path': z.string(),
   'summary': z.string(),
-  'mode': z.union([z.literal("agent"), z.literal("prompt")]),
+  'mode': z.literal("compaction"),
 }))
 let d_trash_trash_emptyTrash_result$schema$value
 const d_trash_trash_emptyTrash_result$schema = () => (d_trash_trash_emptyTrash_result$schema$value ??= z.number())
-let d_trash_trash_listDistillAgents_result$schema$value
-const d_trash_trash_listDistillAgents_result$schema = () => (d_trash_trash_listDistillAgents_result$schema$value ??= z.array(z.object({
-  'id': z.string(),
-  'name': z.string(),
-})))
 let d_trash_trash_listTrash_result$schema$value
 const d_trash_trash_listTrash_result$schema = () => (d_trash_trash_listTrash_result$schema$value ??= z.array(z.tuple([z.string(), z.object({
   'purgePending': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional().describe('Host retains a private purge receipt; show diagnosis and allow deletion retry.'),
@@ -42,8 +35,6 @@ let d_trash_trash_trashSession_result$schema$value
 const d_trash_trash_trashSession_result$schema = () => (d_trash_trash_trashSession_result$schema$value ??= z.void())
 let d_trash_trash_distillSession_parameter_0_strict$schema$value
 const d_trash_trash_distillSession_parameter_0_strict$schema = () => (d_trash_trash_distillSession_parameter_0_strict$schema$value ??= z.string())
-let d_trash_trash_distillSession_parameter_1_strict$schema$value
-const d_trash_trash_distillSession_parameter_1_strict$schema = () => (d_trash_trash_distillSession_parameter_1_strict$schema$value ??= z.string())
 let d_trash_trash_removeFromTrash_parameter_0_strict$schema$value
 const d_trash_trash_removeFromTrash_parameter_0_strict$schema = () => (d_trash_trash_removeFromTrash_parameter_0_strict$schema$value ??= z.string())
 let d_trash_trash_restoreSession_parameter_0_strict$schema$value
@@ -74,30 +65,14 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
             jsonSchema: {"type":"string"},
           },
         },
-        {
-          name: 'agentPresetId',
-          source: 'json',
-          codec: {
-            mode: 'strict',
-            typeSymbol: 'd-trash#trash/distillSession:agentPresetId',
-            create: d_trash_trash_distillSession_parameter_1$schema,
-            jsonSchema: {"type":"string"},
-          },
-          strictCodec: {
-            mode: 'strict',
-            typeSymbol: 'd-trash#trash/distillSession:agentPresetId',
-            create: d_trash_trash_distillSession_parameter_1_strict$schema,
-            jsonSchema: {"type":"string"},
-          },
-        },
       ],
       result: {
         mode: 'strict',
         typeSymbol: 'd-trash/types#DistillResult',
         create: d_trash_trash_distillSession_result$schema,
-        jsonSchema: {"type":"object","properties":{"path":{"type":"string"},"summary":{"type":"string"},"mode":{"type":"string","enum":["agent","prompt"]}},"required":["path","summary","mode"],"additionalProperties":true},
+        jsonSchema: {"type":"object","properties":{"path":{"type":"string"},"summary":{"type":"string"},"mode":{"type":"string","const":"compaction"}},"required":["path","summary","mode"],"additionalProperties":true},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":253,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":248,"column":9},
     },
     'trash/emptyTrash': {
       service: 'trash',
@@ -111,20 +86,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_emptyTrash_result$schema,
         jsonSchema: {"type":"number"},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":222,"column":9},
-    },
-    'trash/listDistillAgents': {
-      service: 'trash',
-      invocation: { kind: 'direct' },
-      parameters: [
-      ],
-      result: {
-        mode: 'strict',
-        typeSymbol: 'd-trash#trash/listDistillAgents:result',
-        create: d_trash_trash_listDistillAgents_result$schema,
-        jsonSchema: {"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}},"required":["id","name"],"additionalProperties":true}},
-      },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":247,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":223,"column":9},
     },
     'trash/listTrash': {
       service: 'trash',
@@ -138,7 +100,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_listTrash_result$schema,
         jsonSchemaError: 'typert tool schema: unsupported selected tuple type',
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":428,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":423,"column":9},
     },
     'trash/removeFromTrash': {
       service: 'trash',
@@ -168,7 +130,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_removeFromTrash_result$schema,
         jsonSchema: {"type":"boolean"},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":213,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":214,"column":9},
     },
     'trash/restoreSession': {
       service: 'trash',
@@ -198,7 +160,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_restoreSession_result$schema,
         jsonSchemaError: 'typert tool schema: unsupported void value',
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":186,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":187,"column":9},
     },
     'trash/trashSession': {
       service: 'trash',
@@ -228,7 +190,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_trashSession_result$schema,
         jsonSchemaError: 'typert tool schema: unsupported void value',
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":154,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":155,"column":9},
     },
   },
 }, z)

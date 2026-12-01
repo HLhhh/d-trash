@@ -66,49 +66,119 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     clientArchived.add(id)
   }
 
-  // Distillation uses its own read-only Remote calls; it never enters the
-  // shared archive/marker mutation projection layer.
+  // Both move entries ask before any RPC; the panel has no distill control.
   for (const language of ['en', 'zh']) {
     setLanguage(language)
     const t = key => copy[language][key]
     records.clear(); archived.clear(); clientArchived.clear(); panelCalls.length = 0
-    seed('distill-row')
-    const distillView = setup()
-    distillView.render(); await tick()
-    let distillTree = distillView.render()
-    button(distillTree, t('distill')).props.onClick()
-    // Duplicate clicks while loading share the component's synchronous guard.
-    button(distillTree, t('distill')).props.onClick()
-    assert.ok(find(distillView.render(), x => x.props.role === 'status' && text(x) === t('distillLoading')))
-    await tick(); distillTree = distillView.render()
-    const select = find(distillTree, x => x.type === 'select')
-    assert.equal(select.props.value, 'preset-one')
-    assert.match(text(select), /Preset One \(preset-one\)/)
-    assert.ok(text(select).includes(t('distillManual')))
-    panelFailures.distillSession = true
-    button(distillTree, t('distillStart')).props.onClick()
-    assert.ok(text(distillView.render()).includes(t('distillRunning')))
-    await tick(); assert.match(text(find(distillView.render(), x => x.props.role === 'alert')), /injected failure/)
-    panelFailures.distillSession = false
-    button(distillView.render(), t('distillStart')).props.onClick(); await tick()
-    distillTree = distillView.render()
-    assert.ok(text(distillTree).includes(t('distillCompleted')))
-    button(distillTree, t('distillFile')).props.onClick()
-    const input = find(distillView.render(), x => x.type === 'input' && x.props.value === '/synthetic/distill-row-distill.md')
-    assert.equal(input.props.readOnly, true)
-    let selected = 0
-    input.props.ref({ focus() {}, select() { selected++ } }); assert.equal(selected, 1)
-    button(distillView.render(), t('distill')).props.onClick(); await tick()
-    find(distillView.render(), x => x.type === 'select').props.onChange({ currentTarget: { value: '__manual__' } })
-    button(distillView.render(), t('distillStart')).props.onClick(); await tick()
-    assert.ok(text(distillView.render()).includes(t('distillPromptSaved')))
-    assert.deepEqual(panelCalls.filter(x => x[0] === 'distillSession').at(-1), ['distillSession', 'distill-row', '__manual__'])
-    assert.equal(records.has('distill-row'), true); assert.equal(archived.has('distill-row'), true)
-    assert.ok(!panelCalls.some(x => ['trashSession', 'restoreSession', 'removeFromTrash', 'emptyTrash'].includes(x[0])))
-    distillView.unmount(); assert.equal(distillView.lateUpdates, 0)
+    seed('panel-without-distill')
+    const panelView = setup(); panelView.render(); await tick()
+    const panelTree = panelView.render()
+    assert.equal(find(panelTree, x => x.type === 'select'), undefined)
+    assert.equal(find(panelTree, x => x.type === 'button' && /^(Distill|提炼)/.test(text(x))), undefined)
+    assert.equal(find(panelTree, x => x.props.className === 'trash-distill'), undefined)
+    panelView.unmount()
+    for (const slot of ['trash-menu', 'trash-action']) {
+      for (const choice of ['cancel', 'escape', 'outside', 'direct', 'success', 'failure-direct', 'failure-retry']) {
+        const id = `${language}-${slot}-${choice}`
+        const action = mount(entries.get(slot), { sessionId: id, useMenuOpenState: () => [true, () => {}] })
+        let unmounted = false
+        const initialDistills = callsOf('distillSession').length
+        // Icon buttons have only aria-label.
+        find(action.render(), x => x.type === 'button').props.onClick()
+        let tree = action.render()
+        assert.ok(text(tree).includes(t('distillConfirm')))
+        const dialog = find(tree, x => x.props.role === 'dialog')
+        assert.ok(dialog)
+        let focus = ''
+        const first = { focus() { focus = 'first' } }, last = { focus() { focus = 'last' } }
+        const modal = { querySelectorAll: () => [first, last], focus() { focus = 'dialog' } }
+        dialog.props.ref.current = modal
+        browser.document = { activeElement: last }
+        let prevented = false
+        dialog.props.onKeyDown({ key: 'Tab', shiftKey: false, preventDefault() { prevented = true } })
+        assert.equal(prevented, true); assert.equal(focus, 'first')
+        browser.document.activeElement = first
+        dialog.props.onKeyDown({ key: 'Tab', shiftKey: true, preventDefault() {} })
+        assert.equal(focus, 'last')
+        browser.document.activeElement = modal
+        dialog.props.onKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {} })
+        assert.equal(focus, 'first')
+        delete browser.document
+        assert.equal(records.has(id), false); assert.equal(callsOf('distillSession').length, initialDistills)
+        if (choice === 'cancel') button(tree, t('cancel')).props.onClick()
+        else if (choice === 'escape') find(tree, x => x.props.role === 'dialog').props.onKeyDown({ key: 'Escape', stopPropagation() {} })
+        else if (choice === 'outside') {
+          const outside = find(tree, x => x.props.className === 'trash-move-backdrop')
+          outside.props.onClick({ target: outside, currentTarget: outside })
+        } else if (choice === 'direct') {
+          button(tree, t('trashDirect')).props.onClick(); await tick()
+          assert.equal(records.has(id), true); assert.equal(callsOf('distillSession').length, initialDistills)
+        } else {
+          panelFailures.distillSession = choice.startsWith('failure')
+          const start = button(tree, t('distillAndTrash'))
+          start.props.onClick(); start.props.onClick()
+          assert.ok(text(action.render()).includes(t('distillRunning')))
+          await tick(); tree = action.render()
+          assert.equal(callsOf('distillSession').length, initialDistills + 1, 'duplicate clicks cannot start a second compaction')
+          if (choice.startsWith('failure')) {
+            assertAlert(tree, /injected failure/); assert.equal(records.has(id), false); assert.equal(archived.has(id), false)
+            panelFailures.distillSession = false
+            button(tree, t(choice === 'failure-direct' ? 'distillTrashAnyway' : 'distillAndTrash')).props.onClick(); await tick()
+            assert.equal(callsOf('distillSession').length, initialDistills + (choice === 'failure-direct' ? 1 : 2))
+          }
+          assert.equal(records.has(id), true)
+          if (choice !== 'failure-direct') {
+            action.unmount(); unmounted = true
+            const receipts = setup(); receipts.render(); await tick()
+            const input = find(receipts.render(), x => x.type === 'input' && x.props.value === `/synthetic/${id}-distill.md`)
+            assert.ok(input, 'the file receipt survives successful move and row unmount')
+            assert.equal(input.props.readOnly, true)
+            let selected = false; input.props.onFocus({ currentTarget: { select() { selected = true } } }); assert.equal(selected, true)
+            receipts.unmount()
+          }
+        }
+        if (['cancel', 'escape', 'outside'].includes(choice)) {
+          assert.equal(find(action.render(), x => x.props.role === 'dialog'), undefined)
+          assert.equal(records.has(id), false); assert.equal(callsOf('distillSession').length, initialDistills)
+        }
+        if (!unmounted) action.unmount()
+        assert.equal(action.lateUpdates, 0)
+      }
+    }
   }
   setLanguage('en')
-  console.log('PASS: bilingual distill selection, duplicate suppression, progress, retry, manual status, file path selection and read-only Remote flow')
+  // Hold compaction responses independently: no move before this run succeeds.
+  const realDistill = hostRemote.distillSession
+  const held = new Map()
+  hostRemote.distillSession = id => new Promise(resolve => held.set(id, resolve))
+  try {
+    const one = mount(entries.get('trash-menu'), { sessionId: 'overlap-one', useMenuOpenState: () => [true, () => {}] })
+    const two = mount(entries.get('trash-action'), { sessionId: 'overlap-two' })
+    for (const action of [one, two]) {
+      find(action.render(), x => x.type === 'button').props.onClick()
+      button(action.render(), copy.en.distillAndTrash).props.onClick()
+    }
+    assert.equal(records.has('overlap-one'), false); assert.equal(records.has('overlap-two'), false)
+    held.get('overlap-two')({ ok: true, value: { path: '/synthetic/two-core.md', summary: 'Two', mode: 'compaction' } }); await tick()
+    assert.equal(records.has('overlap-one'), false); assert.equal(records.has('overlap-two'), true)
+    held.get('overlap-one')({ ok: true, value: { path: '/synthetic/one-core.md', summary: 'One', mode: 'compaction' } }); await tick()
+    assert.equal(records.has('overlap-one'), true)
+    one.unmount(); two.unmount()
+    const receipts = setup(); receipts.render(); await tick()
+    for (const [id, path] of [['overlap-one', '/synthetic/one-core.md'], ['overlap-two', '/synthetic/two-core.md']]) {
+      const input = find(receipts.render(), x => x.type === 'input' && x.props.value === path)
+      assert.ok(input); assert.ok(input.props['aria-label'].includes(id), 'summary receipt keeps its own session identity')
+    }
+    receipts.unmount()
+    const gone = mount(entries.get('trash-action'), { sessionId: 'unmounted-distill' })
+    find(gone.render(), x => x.type === 'button').props.onClick()
+    button(gone.render(), copy.en.distillAndTrash).props.onClick()
+    gone.unmount()
+    held.get('unmounted-distill')({ ok: true, value: { path: '/synthetic/unmounted-core.md', summary: 'Saved', mode: 'compaction' } }); await tick()
+    assert.equal(records.has('unmounted-distill'), false); assert.equal(gone.lateUpdates, 0)
+  } finally { hostRemote.distillSession = realDistill }
+  console.log('PASS: bilingual move confirmation, cancel/Escape/outside, direct, distill success, explicit fallback/retry; no panel distill button or agent selector')
 
   records.clear()
   panelCalls.length = 0
@@ -137,6 +207,7 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
   for (const [slot, id] of [['trash-menu', 'live-menu'], ['trash-action', 'live-hover']]) {
     const action = mount(entries.get(slot), { sessionId: id, useMenuOpenState: () => [true, () => {}] })
     find(action.render(), x => x.type === 'button').props.onClick()
+    button(action.render(), 'Move directly').props.onClick()
     await tick()
     assert.ok(row(view.render(), id), 'an open panel must receive a successful move')
     assert.ok(row(observer.render(), id), 'all subscribers must update')

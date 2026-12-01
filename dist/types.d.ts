@@ -21,12 +21,8 @@ export interface TrashRecord {
     titleSnapshot?: string;
 }
 /** Host-owned distillation wire data; never contains source transcript. */
-export interface DistillAgentPreset {
-    id: string;
-    name: string;
-}
 export interface DistillResult {
     path: string;
     summary: string;
-    mode: 'agent' | 'prompt';
+    mode: 'compaction';
 }

@@ -1,6 +1,6 @@
 # d-trash（回收站）方案
 
-> 删除终态以第 5.2 期为准，提炼以第 5.3 期为准。第 4 期的 staging→rm / 不可恢复描述保留为历史，已被 5.2 系统回收站方案废弃；旧凭据仍兼容恢复。
+> 删除终态以第 5.2 期为准，提炼以末节「第 5 期修订」为准；原 5.3 已废弃（改为收进前可选压缩）。第 4 期的 staging→rm / 不可恢复描述保留为历史，已被 5.2 系统回收站方案废弃；旧凭据仍兼容恢复。
 
 > **已交付**：第 0–4 期及评审修复、持久化操作日志（2026-11-22）；删除完成后的 Client 目录移除通知（2026-11-23，见末尾交付小节）。既有真机验收已通过：第 2 期入口和第 4 期两个会话的物理清理；详见本文验收记录。
 > 本次开源整理只改插件项目、运行隔离验证；没有安装/重载 bundle、修改核心/profile、启动 web server 或操作真实会话，不代表本轮完成真机复验。
@@ -536,13 +536,13 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 
 **边界**：这是 GUI 功能验收，不是测试套件验收——`npm test` 里 6 项 Windows 专属原生场景（大小写折叠信号量互斥、junction 会话路径拒绝、共享冲突重试、重试时的归档门禁、暂存恢复的原路径信号量、deny-delete 句柄在有界重试后放行）仍只在 macOS 上"明确跳过"，未在 Windows 上执行；rc.2 桌面 GUI 亦未验证。兼容性表、README、DETAIL 均按此界线表述，不扩大声明。
 
-## 第 5 期：回收站增强（sessionId / 系统回收站 / 提炼 agent）— 已交付（5.3：2026-11-26，隔离验收）
+## 第 5 期：回收站增强（sessionId / 系统回收站 / 提炼）— 5.1/5.2 已交付，原 5.3 已废弃（改为末节修订）
 
 ### 目标
 
 1. **sessionId 可见可复制**：回收站面板每行显示该会话的 sessionId，并能一键复制。
 2. **删除改走系统回收站**：「彻底删除 / 清空」不再直接物理删除日志，而是把会话目录**移入 macOS 废纸篓 / Windows 回收站**，由系统层面保留可恢复性。评审三修复后 Windows 原生移动暂时 fail-closed 拒绝，不能把该目标当作当前 Windows 已交付能力。
-3. **提炼功能**：面板每行新增「提炼」按钮，用**指定 agent** 读取该会话内容，沉淀为经验 / 操作记录 / skill 草案 / 新需求。
+3. **提炼功能**：原面板每行指定 agent 的方案已废弃；当前按末节修订，在收进前可选 DSH 上下文压缩并保存 Markdown。
 
 ### 实现顺序（由简单到复杂）
 
@@ -567,7 +567,9 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 - EPERM 修复验收（2026-12-01，已交付）：合成临时 home 的原生两级移动覆盖 open 权限/能力错误、完整多代与嵌套 payload、同步校验前 symlink/普通目录替换拒绝、失败保留 intent 后重试、两级 RENAME_EXCL（含空目录）与跨设备门禁、非能力 open 错误拒绝；保留 dirfd 成功与父目录替换竞态回归。build/test/安装版 rc.5 discovery/pack dry-run 的证据见本地 `CODEX_EPERM.md`；未触碰真实系统回收站，未完成 GUI / Windows 真机复验。
 - 明确不做：不 copy 跨卷、不提供物理删除旁路、不实现未经证明安全的 Windows COM 删除、不改 DSH 核心/profile、不安装 bundle、不碰真实会话与真实系统回收站，不动 5.1。
 
-#### 5.3 提炼功能 — 已交付（2026-11-26，隔离验收）
+#### 5.3 提炼功能 — 已废弃（2026-12-01：改为收进前可选压缩）
+
+以下仅为历史记录：面板按钮、preset 选择、独立任务及整段 transcript prompt 已被末节修订替代，旧实现已移除，不与新路径并存。
 
 - 目标/范围：每行「提炼」→ 每次选择宿主可用 preset → 行内进度/错误/结果 → 显示完整文件路径，复制到编辑器或文件管理器打开。结果为 Markdown，保留源会话 marker、归档、归属和日志，不自动安装 skill。
 - 调研（先于实现）：安装版 rc.5 / Electron 44.7.0 源码和隔离探针证实 `ctx.agents.create({sessionId, agentOptions, meta, signal, setup})` 需要独立执行会话；在 setup 中 `agentPresets.mount(childCtx,id)`。`sessionController.resolveAgent` 可以 resume 原会话并取得写句柄，**不使用**；原生 `sessionController.create` 还可能复用/附加工作区，不用于此任务。subagent 的同进程路径也是新 Agent + preset setup + send/whenIdle，但要求活跃 parent/manager 语义，不复用被回收会话充当 parent。
@@ -591,17 +593,17 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 | 问题 | 结论 |
 | --- | --- |
 | 5.2 是否保留直接物理删除 | **不保留**。「彻底删除 / 清空」只移入系统回收站（当前 macOS 废纸篓；Windows 原生移动安全拒绝）；插件只管把自己的 marker / 归档 / 归属 / 投影缓存清掉，不再直接 `rm` |
-| 5.3 提炼产出形态 | **写成 Markdown 文件**（路径可配置，默认源会话 cwd 下 `d-trash-distill`）；不把结果交付为新聊天；执行所需独立任务会话由宿主保存 |
-| 5.3 agent 如何指定 | **每次点击时选择**（面板里点「提炼」→ 选择 agent → 执行），不做全局固定配置 |
+| 原 5.3 提炼产出形态（已废弃，见修订） | **写成 Markdown 文件**（路径可配置，默认源会话 cwd 下 `d-trash-distill`）；不把结果交付为新聊天；执行所需独立任务会话由宿主保存 |
+| 原 5.3 agent 如何指定（已废弃，改用源 live agent） | **每次点击时选择**（面板里点「提炼」→ 选择 agent → 执行），不做全局固定配置 |
 
 #### 由决策推导出的实现约束
 
 - 5.2：`AGENTS.md` 的不变量 3 必须改写——旧表述「彻底删除 = 物理删除、不可恢复」**已废弃**，新表述为「移入系统回收站、可在系统层面恢复；插件不保证不可恢复，也无法感知用户何时清空系统回收站」。
 - 5.2：intent 不再记录可预测的 target 目录（系统回收站会同名改名），改为记录「已开始移动」标记 + 源路径；崩溃恢复只判断源是否还在。
-- 5.3：agent 选择列表来自宿主可用的 agent preset；提炼只读源会话内容，不改回收站状态、不占源写租约；独立执行会话持有自己的正常租约。
-- 5.3：Markdown 文件名需可预期（如 `<日期>-<短id>-distill.md`），并在面板给出「打开文件」入口。
+- 原 5.3（已废弃）：agent 选择列表来自宿主可用的 agent preset；提炼只读源会话内容，不改回收站状态、不占源写租约；独立执行会话持有自己的正常租约。
+- 原 5.3（已废弃）：Markdown 文件名需可预期（如 `<日期>-<短id>-distill.md`），并在面板给出「打开文件」入口。
 
-## 第 5 期修订：提炼改为「收进回收站前可选一次上下文压缩」— 方案（2026-12-01，用户改定）
+## 第 5 期修订：提炼改为「收进回收站前可选一次上下文压缩」— 已交付（2026-12-01，隔离验收）
 
 ### 用户的新要求（覆盖原 5.3）
 
@@ -621,7 +623,7 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 ### 新做法
 
 1. **入口**：`收进回收站`（菜单 + hover）→ 先弹确认框：
-   「收进回收站前是否先提炼本次会话的核心？」[提炼并收进] [直接收进] [取消]。
+   「是否先提炼本次会话的核心？」[提炼并收进] [直接收进] [取消]。
 2. **提炼路径**：
    - `resolveAgent(sessionId)` 取得 agent（若会话未加载则先解析；失败即中止并提示，**不伪造成功**）；
    - 调 `ctx.compaction.compactNow(agent, signal)`；
@@ -637,3 +639,13 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 - 不再给提炼 agent 传整段 transcript（旧实现已废弃：不可用 + 费 token）；
 - 不允许「没有可提炼内容」时编造内容——压缩若判断无可压缩区间就直接报告并让用户选择；
 - 不改原生压缩策略或模型选择逻辑；不做跨会话批量提炼。
+
+### 交付实现与验收
+
+- Client 菜单与 hover 入口复用确认流程：[提炼并收进] / [直接收进] / [取消]，选择前 Escape / 点外部均取消，不发 Remote。执行时禁用操作，显示压缩/收进进度；压缩失败明确保留会话，提供重试与「仍然直接收进」。删除面板提炼按钮/选择器及其状态，删除 `listDistillAgents`、独立任务工厂、手动导出及 transcript prompt。
+- Host `distillSession(sessionId)` 只负责压缩并保存文件，不要求已在回收站；拒绝 purge / deferred 待清理项，不对账、不改 marker/归档/归属。Client 仅在该调用成功后调用既有 `trashSession`，直接收进完全跳过压缩。压缩成功而收进失败时保留已生成文件并报告收进错误。成功文件路径在面板顶部保留至 Client 重载，源行卸载不丢显示，不添加面板提炼按钮。
+- 安装版 rc.5 官方源码确认 `sessionController.resolveAgent(id): Promise<{agent}|{error}>`；核对 session id、options、runMaintenance 能力，原对象传给 `ctx.compaction.compactNow(agent, signal)`。`compactNow` 自行获取空闲维护门禁，调用者不嵌套 runMaintenance；返回 null / 无文本摘要视为失败，不读旧 summary 伪造新成功，不改宿主策略/模型。
+- 从本次成功结果的 text summary 写 Markdown（id/标题/源时间/生成时间、mode=compaction、通用类型 session core）。保留 Config.distillDir 默认/绝对路径、UTC 日期短 id、重名 UUID、排他创建与目录边界检查。解析/压缩前及返回后、任何 mkdir 前校验最近现存父目录，创建后再校验；失败不猜删目录，写失败尽力删除本次残缺文件。
+- 五分钟超时/Host 卸载发送 AbortSignal，停止等待、不使用迟到结果写文件或收进。resolveAgent 没有 signal，可能在请求取消后完成宿主加载；不取消/销毁共享源 Agent。DSH 压缩自身可持写句柄并写生命周期/summary/surface replacement，失败后已提交的宿主压缩记录不回滚；除此之外插件不改源会话。
+- 隔离验收：build / test / 安装版 rc.5 test:discovery / pack dry-run 均通过。可注入 resolveAgent/compaction 和文件写入 seam 覆盖直接收进、文件成功后收进、压缩失败/null/空文本、resolve 失败、部分写失败、显式改选直接收进、重试、取消/Escape/点外部、同会话串行/两会话并行、只读状态、超时/卸载、父目录替换及面板无提炼按钮/选择器。discovery 使用真实 JSONL metadata reader、生产适配器、真实 BasicCompactionEngine 忙碌拒绝/空区间；成功摘要为注入 seam，无真实模型。
+- 本轮不改 DSH 核心/profile、不安装、不接触真实会话；5.1/5.2 实现与真机验收状态不变。未完成模型端到端、桌面 GUI 或 Windows 真机复验；新压缩签名仅在 rc.5 核实，不扩大 rc.2/rc.5 兼容边界。

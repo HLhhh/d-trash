@@ -1,5 +1,5 @@
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
-import { SESSION_LOCK_BUSY_PREFIX, DEFERRED_PREFIX, type TrashRecord, type DistillAgentPreset, type DistillResult } from './types.js'
+import { SESSION_LOCK_BUSY_PREFIX, DEFERRED_PREFIX, type TrashRecord, type DistillResult } from './types.js'
 import { copy, type CopyKey } from './client-copy.js'
 import { trashStore, type TrashEntries } from './client-store.js'
 import { WorkspaceSync, type WorkspaceProjection, type WorkspaceReader } from './workspace-sync.js'
@@ -29,6 +29,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
     sessionId: SessionId
     t: Translate
     moveToTrash: (sessionId: SessionId) => Promise<void>
+    distillSession: (sessionId: SessionId) => Promise<DistillResult>
   }
   interface MenuProps extends RowProps {
     useMenuOpenState: () => readonly [boolean, (open: boolean) => void]
@@ -41,8 +42,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
     restoreSession(sessionId: SessionId): Promise<RemoteResult<void>>
     removeFromTrash(sessionId: SessionId): Promise<RemoteResult<boolean>>
     emptyTrash(): Promise<RemoteResult<number>>
-    listDistillAgents(): Promise<RemoteResult<DistillAgentPreset[]>>
-    distillSession(sessionId: SessionId, agentPresetId: string): Promise<RemoteResult<DistillResult>>
+    distillSession(sessionId: SessionId): Promise<RemoteResult<DistillResult>>
   }
   interface PanelInjected {
     trash: TrashRemote
@@ -80,7 +80,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
         id: string
         order: number
         locale: string
-        inject: () => Pick<RowProps, 'moveToTrash'>
+        inject: () => Pick<RowProps, 'moveToTrash' | 'distillSession'>
       }, component: (props: P) => Element): unknown
       register(options: {
         name: 'sidebar.panellist'; id: 'trash'; order: number; locale: string; label: () => string
@@ -146,11 +146,20 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
   .trash-panel-meta, .trash-panel-note { color:var(--dsw-alias-label-tertiary); font-size:13px; overflow-wrap:anywhere; }
   .trash-panel-confirm { margin:12px 0; padding:12px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; }
   .trash-panel-state { padding:40px 0; text-align:center; color:var(--dsw-alias-label-tertiary); }
-  .trash-distill { margin-top:8px; }
-  .trash-distill select, .trash-distill input { box-sizing:border-box; max-width:100%; padding:6px;
-    border:1px solid var(--dsw-alias-border-l2); border-radius:4px;
-    background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font:inherit; }
-  .trash-distill input { display:block; width:100%; }
+  .trash-move-backdrop { position:fixed; inset:0; z-index:2000; display:flex;
+    align-items:center; justify-content:center; background:color-mix(in srgb, var(--dsw-alias-label-primary) 30%, transparent); }
+  .trash-move-dialog { box-sizing:border-box; width:min(480px, calc(100vw - 32px)); padding:20px;
+    border:1px solid var(--dsw-alias-border-l2); border-radius:8px;
+    background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font:13px/1.5 sans-serif; }
+  .trash-move-dialog h2 { font-size:18px; margin:0 0 12px; }
+  .trash-move-dialog button { padding:6px 10px; border:1px solid var(--dsw-alias-border-l2);
+    border-radius:4px; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+  .trash-move-dialog button:focus-visible { outline:2px solid var(--dsw-alias-border-l2); }
+  .trash-move-dialog input, .trash-saved input { width:100%; box-sizing:border-box;
+    border:1px solid var(--dsw-alias-border-l2); border-radius:4px; padding:6px;
+    background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); }
+  .trash-saved { margin:12px 0; overflow-wrap:anywhere; }
+  .trash-saved label { display:block; margin:8px 0; font-size:12px; }
   .trash-panel .trash-error { max-width:none; padding:8px 0; }
   @media (max-width:600px) { .trash-panel { padding-inline:16px; } }
   `
@@ -160,6 +169,10 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
     factory(require: (id: 'react') => ReactRuntime) {
       const React = require('react')
       const h = React.createElement
+      // File receipts survive source-row unmounts, independently of markers.
+      // Kept only for this Client lifetime; files themselves remain on disk.
+      let savedFiles: readonly { sessionId: SessionId; path: string }[] = []
+      const savedListeners = new Set<() => void>()
 
       function TrashIcon({ size = 14 }: { size?: number } = {}): Element {
         return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
@@ -259,65 +272,6 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
               onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })))
       }
 
-      function DistillAction({ sessionId, trash, t, disabled }: {
-        sessionId: SessionId; trash: TrashRemote; t: Translate; disabled: boolean
-      }): Element {
-        const [choices, setChoices] = React.useState<DistillAgentPreset[] | null>(null)
-        const [selected, setSelected] = React.useState('')
-        const [phase, setPhase] = React.useState<'idle' | 'loading' | 'running'>('idle')
-        const [failure, setFailure] = React.useState<string | null>(null)
-        const [result, setResult] = React.useState<DistillResult | null>(null)
-        const [showPath, setShowPath] = React.useState(false)
-        const mounted = React.useRef(false)
-        const busy = React.useRef(false)
-        React.useEffect(() => {
-          mounted.current = true
-          return () => { mounted.current = false }
-        }, [])
-        const choose = async (): Promise<void> => {
-          if (busy.current) return
-          busy.current = true; setPhase('loading'); setFailure(null)
-          try {
-            const rows = unwrap(await trash.listDistillAgents())
-            if (mounted.current) { setChoices(rows); setSelected(rows[0]?.id ?? '') }
-          } catch (error) { if (mounted.current) setFailure(errorMessage(error)) }
-          finally { busy.current = false; if (mounted.current) setPhase('idle') }
-        }
-        const run = async (): Promise<void> => {
-          if (busy.current || !selected) return
-          busy.current = true; setPhase('running'); setFailure(null); setResult(null); setShowPath(false)
-          try {
-            const value = unwrap(await trash.distillSession(sessionId, selected))
-            if (mounted.current) { setResult(value); setChoices(null) }
-          } catch (error) { if (mounted.current) setFailure(errorMessage(error)) }
-          finally { busy.current = false; if (mounted.current) setPhase('idle') }
-        }
-        const pending = phase !== 'idle'
-        return h('div', { className: 'trash-distill', 'aria-busy': pending },
-          h('button', { type: 'button', disabled: disabled || pending, onClick: () => { void choose() } }, t('distill')),
-          phase !== 'idle' && h('p', { role: 'status' }, t(phase === 'loading' ? 'distillLoading' : 'distillRunning')),
-          choices && h('div', { role: 'group', 'aria-label': t('distillChoose') },
-            h('p', { className: 'trash-panel-note' }, t('distillNotice')),
-            h('label', null, t('distillChoose'), h('select', {
-              value: selected, disabled: pending, 'aria-label': t('distillChoose'),
-              onChange: (event: { currentTarget: HTMLSelectElement }) => setSelected(event.currentTarget.value),
-            }, ...choices.map(choice => h('option', { key: choice.id, value: choice.id },
-              choice.id === '__manual__' ? t('distillManual') : `${choice.name} (${choice.id})`)))),
-            !choices.length && h('p', { role: 'status' }, t('distillNoAgents')),
-            h('button', { type: 'button', disabled: disabled || pending || !selected, onClick: () => { void run() } }, t('distillStart')),
-            h('button', { type: 'button', disabled: pending, onClick: () => setChoices(null) }, t('cancel'))),
-          failure && h('p', { className: 'trash-error', role: 'alert' }, t('distillFailed', { reason: failure })),
-          result && h('div', null,
-            h('p', { role: 'status' }, t(result.mode === 'agent' ? 'distillCompleted' : 'distillPromptSaved')),
-            h('p', { className: 'trash-panel-note' }, result.summary),
-            h('button', { type: 'button', onClick: () => setShowPath(true) }, t('distillFile')),
-            showPath && h('label', null, t('distillFileHint'), h('input', {
-              type: 'text', readOnly: true, value: result.path, title: result.path,
-              'aria-label': t('distillFile'), ref: selectFullId,
-              onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select(),
-            }))))
-      }
-
       function TrashRow(props: TrashRowProps): Element {
         const { t, sessionId, record } = props
         // Each row owns its selector hook, so list length/order never changes
@@ -346,7 +300,6 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           h('div', { className: 'trash-panel-actions' },
             h('button', { type: 'button', disabled: props.pending || record.purgePending, onClick: props.onRestore }, t('restore')),
             h('button', { type: 'button', className: 'trash-danger', disabled: props.pending, onClick: props.onDelete }, t('deleteForever'))),
-          h(DistillAction, { sessionId, trash: props.trash, t, disabled: props.pending || !!record.purgePending }),
           props.confirming && h('div', { className: 'trash-panel-confirm', role: 'group',
             'aria-label': t('confirmDelete', { title }), onKeyDown: (event: KeyboardEvent) => {
               if (event.key === 'Escape' && !props.pending) props.onCancel()
@@ -359,6 +312,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
 
       function TrashPanel(props: PanelProps): Element {
         const { t, trash } = props
+        const [artifacts, setArtifacts] = React.useState(savedFiles)
         const [storedEntries, setEntries] = React.useState<TrashEntries | null>(trashStore.getSnapshot())
         const archivedSessionIds = props.useWorkspaces(state => state.archivedSessionIds)
         const archived = new Set(archivedSessionIds)
@@ -404,6 +358,9 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
         React.useEffect(() => {
           mounted.current = true
           const token = ++request.current
+          const savedChanged = (): void => setArtifacts(savedFiles)
+          savedListeners.add(savedChanged)
+          savedChanged()
           const unsubscribe = trashStore.subscribe(() => setEntries(trashStore.getSnapshot()))
           setEntries(trashStore.getSnapshot())
           // A generation token also discards the first StrictMode effect's
@@ -415,7 +372,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           }).finally(() => {
             if (mounted.current && request.current === token) setPending(false)
           })
-          return () => { unsubscribe(); mounted.current = false; request.current++ }
+          return () => { unsubscribe(); savedListeners.delete(savedChanged); mounted.current = false; request.current++ }
         }, [trash])
         return h('section', { className: 'trash-panel', 'aria-label': t('panelTitle'), 'aria-busy': pending },
           h('style', null, css), h('div', { className: 'trash-panel-inner' },
@@ -425,6 +382,12 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
                 h('button', { type: 'button', className: 'trash-danger', disabled: pending || !entries?.length,
                   onClick: () => setConfirmation({ kind: 'empty' }) }, t('emptyTrash')))),
             h('p', { className: 'trash-panel-note' }, t('physicalDeletion')),
+            artifacts.length > 0 && h('div', { className: 'trash-saved' },
+              h('p', { role: 'status' }, t('distillSaved')),
+              ...artifacts.map(artifact => h('label', { key: artifact.path }, artifact.sessionId,
+                h('input', { readOnly: true, value: artifact.path, title: artifact.path,
+                  'aria-label': `${t('distillFileHint')}: ${artifact.sessionId}`,
+                  onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })))),
             failure && ((failure.key === 'deleteFailed' || failure.key === 'emptyFailed') && failure.reason.startsWith(DEFERRED_PREFIX)
               ? h('div', { className: 'trash-panel-note', role: 'status' }, t('deferredNotice', { reason: failure.reason }))
               : h('div', { className: 'trash-error', role: 'alert' },
@@ -459,48 +422,105 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
               })))))
       }
 
-      function useMove({ sessionId, moveToTrash }: RowProps) {
+      function useMove({ sessionId, moveToTrash, distillSession, t }: RowProps) {
         const [pending, setPending] = React.useState(false)
         const [error, setError] = React.useState<string | null>(null)
+        const [phase, setPhase] = React.useState<'closed' | 'choose' | 'distilling' | 'failed' | 'moving'>('closed')
+        const [result, setResult] = React.useState<DistillResult | null>(null)
         const busy = React.useRef(false)
         const mounted = React.useRef(true)
+        const done = React.useRef<(() => void) | undefined>(undefined)
+        const dialog = React.useRef<HTMLElement | null>(null)
+        const trigger = React.useRef<HTMLElement | null>(null)
         React.useEffect(() => {
           mounted.current = true
           return () => { mounted.current = false }
         }, [])
-        const run = async (done?: () => void): Promise<void> => {
+        React.useEffect(() => {
+          if (phase !== 'closed') dialog.current?.focus()
+        }, [phase])
+        const cancel = (): void => {
           if (busy.current) return
-          busy.current = true
-          setPending(true)
-          setError(null)
+          setPhase('closed'); setError(null); trigger.current?.focus()
+        }
+        const run = (after?: () => void): void => {
+          if (busy.current) return
+          trigger.current = window.document?.activeElement as HTMLElement | null
+          done.current = after; setError(null); setResult(null); setPhase('choose')
+        }
+        const execute = async (distill: boolean): Promise<void> => {
+          if (busy.current) return
+          busy.current = true; setPending(true); setError(null)
+          if (distill) {
+            setResult(null); setPhase('distilling')
+            try {
+              const value = await distillSession(sessionId)
+              if (mounted.current) setResult(value)
+            } catch (reason) {
+              if (mounted.current) { setError(errorMessage(reason)); setPhase('failed'); setPending(false) }
+              busy.current = false
+              return // Explicit user choice is required before any trash write.
+            }
+          }
+          // An unmounted/cancelled chooser must never initiate a later trash.
+          if (!mounted.current) { busy.current = false; return }
+          setPhase('moving')
           try {
             await moveToTrash(sessionId)
-            if (mounted.current) done?.()
-          } catch (reason: unknown) {
-            if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason))
+            if (mounted.current) { setPhase('closed'); done.current?.() }
+          } catch (reason) {
+            if (mounted.current) { setError(errorMessage(reason)); setPhase('choose') }
           } finally {
             busy.current = false
             if (mounted.current) setPending(false)
           }
         }
-        return { pending, error, run }
+        const confirmation = phase === 'closed' ? null : h('div', { className: 'trash-move-backdrop',
+          onClick: (event: { target: unknown; currentTarget: unknown }) => {
+            if (event.target === event.currentTarget) cancel()
+          } }, h('div', { className: 'trash-move-dialog', role: 'dialog', 'aria-modal': true,
+          'aria-label': t('moveToTrash'), tabIndex: -1, ref: dialog,
+          onKeyDown: (event: KeyboardEvent) => {
+            if (event.key === 'Escape') { event.stopPropagation(); cancel() }
+            if (event.key === 'Tab') {
+              const buttons = dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input')
+              if (!buttons?.length) { event.preventDefault(); return }
+              const first = buttons[0]!, last = buttons[buttons.length - 1]!
+              if (event.shiftKey && (window.document?.activeElement === first || window.document?.activeElement === dialog.current)) {
+                event.preventDefault(); last.focus()
+              } else if (!event.shiftKey && (window.document?.activeElement === last || window.document?.activeElement === dialog.current)) {
+                event.preventDefault(); first.focus()
+              }
+            }
+          } },
+          h('h2', null, t('moveToTrash')),
+          h('p', null, t('distillConfirm')),
+          pending && h('p', { role: 'status' }, t(phase === 'distilling' ? 'distillRunning' : 'moving')),
+          error && h('p', { role: 'alert', className: 'trash-error' }, t(phase === 'failed' ? 'distillFailed' : 'moveFailed', { reason: error })),
+          result && h('label', null, t('distillFileHint'), h('input', { readOnly: true, value: result.path,
+            'aria-label': t('distillFileHint'), onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })),
+          h('div', { className: 'trash-panel-actions' },
+            h('button', { type: 'button', disabled: pending, onClick: () => { void execute(true) } }, t('distillAndTrash')),
+            h('button', { type: 'button', disabled: pending, onClick: () => { void execute(false) } }, t(phase === 'failed' ? 'distillTrashAnyway' : 'trashDirect')),
+            h('button', { type: 'button', disabled: pending, onClick: cancel }, t('cancel')))))
+        return { pending, error: phase === 'closed' ? error : null, run, confirmation }
       }
 
       function MenuItem(props: MenuProps): Element {
         const [, setMenuOpen] = props.useMenuOpenState()
-        const { pending, error, run } = useMove(props)
+        const { pending, error, run, confirmation } = useMove(props)
         return h('div', null,
           h('style', null, css),
           h('button', { type: 'button', role: 'menuitem', className: 'trash-menu',
             'aria-disabled': pending, 'aria-busy': pending,
             onClick: () => { void run(() => setMenuOpen(false)) } },
           h(TrashIcon, null), props.t(pending ? 'moving' : 'moveToTrash')),
-          error && h('span', { className: 'trash-error', role: 'alert' }, props.t('moveFailed', { reason: error })))
+          error && h('span', { className: 'trash-error', role: 'alert' }, props.t('moveFailed', { reason: error })), confirmation)
       }
 
       /** Local fixed tooltip; listeners and delay disappear with the button. */
       function RowAction(props: RowProps): Element {
-        const { pending, error, run } = useMove(props)
+        const { pending, error, run, confirmation } = useMove(props)
         const [hovered, setHovered] = React.useState(false)
         const [focused, setFocused] = React.useState(false)
         const [dismissed, setDismissed] = React.useState(false)
@@ -548,7 +568,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           'aria-describedby': position ? tooltipId : undefined,
           onClick: () => { void run() } }, h(TrashIcon, null)),
         position && h('span', { id: tooltipId, role: 'tooltip', className: 'trash-tooltip', style: position }, failure ?? label),
-        failure && h('span', { role: 'alert', className: 'trash-sr' }, failure))
+        failure && h('span', { role: 'alert', className: 'trash-sr' }, failure), confirmation)
       }
 
       return {
@@ -600,8 +620,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           // One operation layer for every slot and panel, including empty's
           // global boundary. A component's own busy flag cannot order peers.
           const trash: TrashRemote = {
-            listDistillAgents: () => host.listDistillAgents(),
-            distillSession: (id, preset) => host.distillSession(id, preset),
+            distillSession: id => host.distillSession(id),
             trashSession: id => write(id, () => host.trashSession(id),
               () => trashStore.upsert(id, { trashedAt: Date.now() })),
             restoreSession: id => write(id, () => host.restoreSession(id), () => {
@@ -621,13 +640,19 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           const moveToTrash = async (sessionId: SessionId): Promise<void> => {
             unwrap(await trash.trashSession(sessionId))
           }
+          const distillSession = async (id: SessionId): Promise<DistillResult> => {
+            const result = unwrap(await trash.distillSession(id))
+            savedFiles = [...savedFiles, { sessionId: id, path: result.path }]
+            for (const notify of savedListeners) notify()
+            return result
+          }
           ctx.slots.inject('sidebar.workspaces.session.menu.item', () => ctx.slots.register({
             name: 'sidebar.workspaces.session.menu.item', id: 'trash-menu', order: 350,
-            locale: namespace, inject: () => ({ moveToTrash }),
+            locale: namespace, inject: () => ({ moveToTrash, distillSession }),
           }, MenuItem))
           ctx.slots.inject('sidebar.workspaces.session.row.action', () => ctx.slots.register({
             name: 'sidebar.workspaces.session.row.action', id: 'trash-action', order: 50,
-            locale: namespace, inject: () => ({ moveToTrash }),
+            locale: namespace, inject: () => ({ moveToTrash, distillSession }),
           }, RowAction))
           const t = ctx.locale.bind(namespace)
           ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

@@ -51,19 +51,14 @@
       clipboardUnavailable: "Clipboard access is unavailable in this context.",
       copyErrorUnknown: "Clipboard write failed without an error message.",
       copyManually: "Full ID selected below. Press Cmd/Ctrl+C to copy.",
-      distill: "Distill",
-      distillLoading: "Loading agent presets\u2026",
-      distillRunning: "Reading and distilling\u2026",
-      distillChoose: "Choose an agent",
-      distillNotice: "Sends the read-only transcript to the DSH default model using the selected preset in a separate task session. All tool execution is denied. The source stays in trash. Manual export runs no model.",
-      distillManual: "Export a prompt (manual)",
-      distillNoAgents: "No agent presets available. Refresh to retry.",
-      distillStart: "Start",
-      distillFailed: "Distillation failed; choose an agent again to retry: {reason}",
-      distillCompleted: "Distillation saved.",
-      distillPromptSaved: "Prompt saved. Send it to your agent to complete distillation; no model was run.",
-      distillFile: "Show file path",
-      distillFileHint: "Copy this path and open it in your editor or file manager."
+      distillConfirm: "Distill the core of this session first?",
+      distillAndTrash: "Distill and move to trash",
+      trashDirect: "Move directly",
+      distillTrashAnyway: "Still move directly",
+      distillRunning: "Compacting context and saving Markdown\u2026",
+      distillFailed: "Distillation failed. The session was not moved to trash. Retry or choose to move directly: {reason}",
+      distillFileHint: "Saved Markdown path",
+      distillSaved: "Saved Markdown files"
     }
   };
 
@@ -109,19 +104,14 @@
       clipboardUnavailable: "\u5F53\u524D\u73AF\u5883\u65E0\u6CD5\u8BBF\u95EE\u526A\u8D34\u677F\u3002",
       copyErrorUnknown: "\u526A\u8D34\u677F\u5199\u5165\u5931\u8D25\uFF0C\u672A\u63D0\u4F9B\u9519\u8BEF\u4FE1\u606F\u3002",
       copyManually: "\u4E0B\u65B9\u5DF2\u9009\u4E2D\u5B8C\u6574 ID\uFF0C\u8BF7\u6309 Cmd/Ctrl+C \u590D\u5236\u3002",
-      distill: "\u63D0\u70BC",
-      distillLoading: "\u6B63\u5728\u8BFB\u53D6 agent \u5217\u8868\u2026",
-      distillRunning: "\u6B63\u5728\u8BFB\u53D6\u5E76\u63D0\u70BC\u2026",
-      distillChoose: "\u9009\u62E9 agent",
-      distillNotice: "\u5C06\u53EA\u8BFB\u8F6C\u5F55\u4EA4\u7531\u6240\u9009 preset\uFF0C\u901A\u8FC7 DSH \u9ED8\u8BA4\u6A21\u578B\u5728\u72EC\u7ACB\u4EFB\u52A1\u4F1A\u8BDD\u4E2D\u6267\u884C\uFF1B\u6240\u6709\u5DE5\u5177\u6267\u884C\u5747\u88AB\u62D2\u7EDD\u3002\u6E90\u4F1A\u8BDD\u4FDD\u7559\u5728\u56DE\u6536\u7AD9\u3002\u624B\u52A8\u5BFC\u51FA\u4E0D\u8C03\u7528\u6A21\u578B\u3002",
-      distillManual: "\u5BFC\u51FA\u63D0\u793A\u8BCD\uFF08\u624B\u52A8\uFF09",
-      distillNoAgents: "\u6682\u65E0\u53EF\u7528 agent\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u540E\u91CD\u8BD5\u3002",
-      distillStart: "\u5F00\u59CB",
-      distillFailed: "\u63D0\u70BC\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9 agent \u540E\u91CD\u8BD5\uFF1A{reason}",
-      distillCompleted: "\u63D0\u70BC\u7ED3\u679C\u5DF2\u4FDD\u5B58\u3002",
-      distillPromptSaved: "\u63D0\u793A\u8BCD\u5DF2\u4FDD\u5B58\uFF0C\u8BF7\u81EA\u884C\u53D1\u9001\u7ED9 agent \u5B8C\u6210\u63D0\u70BC\uFF1B\u5C1A\u672A\u8C03\u7528\u6A21\u578B\u3002",
-      distillFile: "\u663E\u793A\u6587\u4EF6\u8DEF\u5F84",
-      distillFileHint: "\u590D\u5236\u6B64\u8DEF\u5F84\uFF0C\u5728\u7F16\u8F91\u5668\u6216\u6587\u4EF6\u7BA1\u7406\u5668\u4E2D\u6253\u5F00\u3002"
+      distillConfirm: "\u662F\u5426\u5148\u63D0\u70BC\u672C\u6B21\u4F1A\u8BDD\u7684\u6838\u5FC3\uFF1F",
+      distillAndTrash: "\u63D0\u70BC\u5E76\u6536\u8FDB",
+      trashDirect: "\u76F4\u63A5\u6536\u8FDB",
+      distillTrashAnyway: "\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB",
+      distillRunning: "\u6B63\u5728\u538B\u7F29\u4E0A\u4E0B\u6587\u5E76\u4FDD\u5B58 Markdown\u2026",
+      distillFailed: "\u63D0\u70BC\u5931\u8D25\uFF0C\u4F1A\u8BDD\u672A\u6536\u8FDB\u56DE\u6536\u7AD9\u3002\u53EF\u91CD\u8BD5\u6216\u9009\u62E9\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB\uFF1A{reason}",
+      distillFileHint: "\u5DF2\u4FDD\u5B58\u7684 Markdown \u8DEF\u5F84",
+      distillSaved: "\u5DF2\u4FDD\u5B58\u7684 Markdown \u6587\u4EF6"
     }
   };
 
@@ -343,11 +333,20 @@
   .trash-panel-meta, .trash-panel-note { color:var(--dsw-alias-label-tertiary); font-size:13px; overflow-wrap:anywhere; }
   .trash-panel-confirm { margin:12px 0; padding:12px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; }
   .trash-panel-state { padding:40px 0; text-align:center; color:var(--dsw-alias-label-tertiary); }
-  .trash-distill { margin-top:8px; }
-  .trash-distill select, .trash-distill input { box-sizing:border-box; max-width:100%; padding:6px;
-    border:1px solid var(--dsw-alias-border-l2); border-radius:4px;
-    background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font:inherit; }
-  .trash-distill input { display:block; width:100%; }
+  .trash-move-backdrop { position:fixed; inset:0; z-index:2000; display:flex;
+    align-items:center; justify-content:center; background:color-mix(in srgb, var(--dsw-alias-label-primary) 30%, transparent); }
+  .trash-move-dialog { box-sizing:border-box; width:min(480px, calc(100vw - 32px)); padding:20px;
+    border:1px solid var(--dsw-alias-border-l2); border-radius:8px;
+    background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font:13px/1.5 sans-serif; }
+  .trash-move-dialog h2 { font-size:18px; margin:0 0 12px; }
+  .trash-move-dialog button { padding:6px 10px; border:1px solid var(--dsw-alias-border-l2);
+    border-radius:4px; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+  .trash-move-dialog button:focus-visible { outline:2px solid var(--dsw-alias-border-l2); }
+  .trash-move-dialog input, .trash-saved input { width:100%; box-sizing:border-box;
+    border:1px solid var(--dsw-alias-border-l2); border-radius:4px; padding:6px;
+    background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); }
+  .trash-saved { margin:12px 0; overflow-wrap:anywhere; }
+  .trash-saved label { display:block; margin:8px 0; font-size:12px; }
   .trash-panel .trash-error { max-width:none; padding:8px 0; }
   @media (max-width:600px) { .trash-panel { padding-inline:16px; } }
   `;
@@ -356,6 +355,8 @@
       factory(require2) {
         const React = require2("react");
         const h = React.createElement;
+        let savedFiles = [];
+        const savedListeners = /* @__PURE__ */ new Set();
         function TrashIcon({ size = 14 } = {}) {
           return h(
             "svg",
@@ -481,106 +482,6 @@
             )
           );
         }
-        function DistillAction({ sessionId, trash, t, disabled }) {
-          const [choices, setChoices] = React.useState(null);
-          const [selected, setSelected] = React.useState("");
-          const [phase, setPhase] = React.useState("idle");
-          const [failure2, setFailure] = React.useState(null);
-          const [result, setResult] = React.useState(null);
-          const [showPath, setShowPath] = React.useState(false);
-          const mounted = React.useRef(false);
-          const busy = React.useRef(false);
-          React.useEffect(() => {
-            mounted.current = true;
-            return () => {
-              mounted.current = false;
-            };
-          }, []);
-          const choose = async () => {
-            if (busy.current) return;
-            busy.current = true;
-            setPhase("loading");
-            setFailure(null);
-            try {
-              const rows = unwrap(await trash.listDistillAgents());
-              if (mounted.current) {
-                setChoices(rows);
-                setSelected(rows[0]?.id ?? "");
-              }
-            } catch (error62) {
-              if (mounted.current) setFailure(errorMessage(error62));
-            } finally {
-              busy.current = false;
-              if (mounted.current) setPhase("idle");
-            }
-          };
-          const run = async () => {
-            if (busy.current || !selected) return;
-            busy.current = true;
-            setPhase("running");
-            setFailure(null);
-            setResult(null);
-            setShowPath(false);
-            try {
-              const value = unwrap(await trash.distillSession(sessionId, selected));
-              if (mounted.current) {
-                setResult(value);
-                setChoices(null);
-              }
-            } catch (error62) {
-              if (mounted.current) setFailure(errorMessage(error62));
-            } finally {
-              busy.current = false;
-              if (mounted.current) setPhase("idle");
-            }
-          };
-          const pending = phase !== "idle";
-          return h(
-            "div",
-            { className: "trash-distill", "aria-busy": pending },
-            h("button", { type: "button", disabled: disabled || pending, onClick: () => {
-              void choose();
-            } }, t("distill")),
-            phase !== "idle" && h("p", { role: "status" }, t(phase === "loading" ? "distillLoading" : "distillRunning")),
-            choices && h(
-              "div",
-              { role: "group", "aria-label": t("distillChoose") },
-              h("p", { className: "trash-panel-note" }, t("distillNotice")),
-              h("label", null, t("distillChoose"), h("select", {
-                value: selected,
-                disabled: pending,
-                "aria-label": t("distillChoose"),
-                onChange: (event) => setSelected(event.currentTarget.value)
-              }, ...choices.map((choice) => h(
-                "option",
-                { key: choice.id, value: choice.id },
-                choice.id === "__manual__" ? t("distillManual") : `${choice.name} (${choice.id})`
-              )))),
-              !choices.length && h("p", { role: "status" }, t("distillNoAgents")),
-              h("button", { type: "button", disabled: disabled || pending || !selected, onClick: () => {
-                void run();
-              } }, t("distillStart")),
-              h("button", { type: "button", disabled: pending, onClick: () => setChoices(null) }, t("cancel"))
-            ),
-            failure2 && h("p", { className: "trash-error", role: "alert" }, t("distillFailed", { reason: failure2 })),
-            result && h(
-              "div",
-              null,
-              h("p", { role: "status" }, t(result.mode === "agent" ? "distillCompleted" : "distillPromptSaved")),
-              h("p", { className: "trash-panel-note" }, result.summary),
-              h("button", { type: "button", onClick: () => setShowPath(true) }, t("distillFile")),
-              showPath && h("label", null, t("distillFileHint"), h("input", {
-                type: "text",
-                readOnly: true,
-                value: result.path,
-                title: result.path,
-                "aria-label": t("distillFile"),
-                ref: selectFullId,
-                onFocus: (event) => event.currentTarget.select()
-              }))
-            )
-          );
-        }
         function TrashRow(props) {
           const { t, sessionId, record: record2 } = props;
           const liveTitle = props.useSessions((state) => {
@@ -618,7 +519,6 @@
               h("button", { type: "button", disabled: props.pending || record2.purgePending, onClick: props.onRestore }, t("restore")),
               h("button", { type: "button", className: "trash-danger", disabled: props.pending, onClick: props.onDelete }, t("deleteForever"))
             ),
-            h(DistillAction, { sessionId, trash: props.trash, t, disabled: props.pending || !!record2.purgePending }),
             props.confirming && h(
               "div",
               {
@@ -642,6 +542,7 @@
         }
         function TrashPanel(props) {
           const { t, trash } = props;
+          const [artifacts, setArtifacts] = React.useState(savedFiles);
           const [storedEntries, setEntries] = React.useState(trashStore.getSnapshot());
           const archivedSessionIds = props.useWorkspaces((state) => state.archivedSessionIds);
           const archived = new Set(archivedSessionIds);
@@ -687,6 +588,9 @@
           React.useEffect(() => {
             mounted.current = true;
             const token = ++request.current;
+            const savedChanged = () => setArtifacts(savedFiles);
+            savedListeners.add(savedChanged);
+            savedChanged();
             const unsubscribe = trashStore.subscribe(() => setEntries(trashStore.getSnapshot()));
             setEntries(trashStore.getSnapshot());
             void trashStore.refresh(
@@ -702,6 +606,7 @@
             });
             return () => {
               unsubscribe();
+              savedListeners.delete(savedChanged);
               mounted.current = false;
               request.current++;
             };
@@ -732,6 +637,23 @@
                 )
               ),
               h("p", { className: "trash-panel-note" }, t("physicalDeletion")),
+              artifacts.length > 0 && h(
+                "div",
+                { className: "trash-saved" },
+                h("p", { role: "status" }, t("distillSaved")),
+                ...artifacts.map((artifact) => h(
+                  "label",
+                  { key: artifact.path },
+                  artifact.sessionId,
+                  h("input", {
+                    readOnly: true,
+                    value: artifact.path,
+                    title: artifact.path,
+                    "aria-label": `${t("distillFileHint")}: ${artifact.sessionId}`,
+                    onFocus: (event) => event.currentTarget.select()
+                  })
+                ))
+              ),
               failure2 && ((failure2.key === "deleteFailed" || failure2.key === "emptyFailed") && failure2.reason.startsWith(DEFERRED_PREFIX) ? h("div", { className: "trash-panel-note", role: "status" }, t("deferredNotice", { reason: failure2.reason })) : h(
                 "div",
                 { className: "trash-error", role: "alert" },
@@ -798,37 +720,144 @@
             )
           );
         }
-        function useMove({ sessionId, moveToTrash }) {
+        function useMove({ sessionId, moveToTrash, distillSession, t }) {
           const [pending, setPending] = React.useState(false);
           const [error62, setError] = React.useState(null);
+          const [phase, setPhase] = React.useState("closed");
+          const [result, setResult] = React.useState(null);
           const busy = React.useRef(false);
           const mounted = React.useRef(true);
+          const done = React.useRef(void 0);
+          const dialog = React.useRef(null);
+          const trigger = React.useRef(null);
           React.useEffect(() => {
             mounted.current = true;
             return () => {
               mounted.current = false;
             };
           }, []);
-          const run = async (done) => {
+          React.useEffect(() => {
+            if (phase !== "closed") dialog.current?.focus();
+          }, [phase]);
+          const cancel = () => {
+            if (busy.current) return;
+            setPhase("closed");
+            setError(null);
+            trigger.current?.focus();
+          };
+          const run = (after) => {
+            if (busy.current) return;
+            trigger.current = window.document?.activeElement;
+            done.current = after;
+            setError(null);
+            setResult(null);
+            setPhase("choose");
+          };
+          const execute = async (distill) => {
             if (busy.current) return;
             busy.current = true;
             setPending(true);
             setError(null);
+            if (distill) {
+              setResult(null);
+              setPhase("distilling");
+              try {
+                const value = await distillSession(sessionId);
+                if (mounted.current) setResult(value);
+              } catch (reason) {
+                if (mounted.current) {
+                  setError(errorMessage(reason));
+                  setPhase("failed");
+                  setPending(false);
+                }
+                busy.current = false;
+                return;
+              }
+            }
+            if (!mounted.current) {
+              busy.current = false;
+              return;
+            }
+            setPhase("moving");
             try {
               await moveToTrash(sessionId);
-              if (mounted.current) done?.();
+              if (mounted.current) {
+                setPhase("closed");
+                done.current?.();
+              }
             } catch (reason) {
-              if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason));
+              if (mounted.current) {
+                setError(errorMessage(reason));
+                setPhase("choose");
+              }
             } finally {
               busy.current = false;
               if (mounted.current) setPending(false);
             }
           };
-          return { pending, error: error62, run };
+          const confirmation = phase === "closed" ? null : h("div", {
+            className: "trash-move-backdrop",
+            onClick: (event) => {
+              if (event.target === event.currentTarget) cancel();
+            }
+          }, h(
+            "div",
+            {
+              className: "trash-move-dialog",
+              role: "dialog",
+              "aria-modal": true,
+              "aria-label": t("moveToTrash"),
+              tabIndex: -1,
+              ref: dialog,
+              onKeyDown: (event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  cancel();
+                }
+                if (event.key === "Tab") {
+                  const buttons = dialog.current?.querySelectorAll("button:not(:disabled), input");
+                  if (!buttons?.length) {
+                    event.preventDefault();
+                    return;
+                  }
+                  const first = buttons[0], last = buttons[buttons.length - 1];
+                  if (event.shiftKey && (window.document?.activeElement === first || window.document?.activeElement === dialog.current)) {
+                    event.preventDefault();
+                    last.focus();
+                  } else if (!event.shiftKey && (window.document?.activeElement === last || window.document?.activeElement === dialog.current)) {
+                    event.preventDefault();
+                    first.focus();
+                  }
+                }
+              }
+            },
+            h("h2", null, t("moveToTrash")),
+            h("p", null, t("distillConfirm")),
+            pending && h("p", { role: "status" }, t(phase === "distilling" ? "distillRunning" : "moving")),
+            error62 && h("p", { role: "alert", className: "trash-error" }, t(phase === "failed" ? "distillFailed" : "moveFailed", { reason: error62 })),
+            result && h("label", null, t("distillFileHint"), h("input", {
+              readOnly: true,
+              value: result.path,
+              "aria-label": t("distillFileHint"),
+              onFocus: (event) => event.currentTarget.select()
+            })),
+            h(
+              "div",
+              { className: "trash-panel-actions" },
+              h("button", { type: "button", disabled: pending, onClick: () => {
+                void execute(true);
+              } }, t("distillAndTrash")),
+              h("button", { type: "button", disabled: pending, onClick: () => {
+                void execute(false);
+              } }, t(phase === "failed" ? "distillTrashAnyway" : "trashDirect")),
+              h("button", { type: "button", disabled: pending, onClick: cancel }, t("cancel"))
+            )
+          ));
+          return { pending, error: phase === "closed" ? error62 : null, run, confirmation };
         }
         function MenuItem(props) {
           const [, setMenuOpen] = props.useMenuOpenState();
-          const { pending, error: error62, run } = useMove(props);
+          const { pending, error: error62, run, confirmation } = useMove(props);
           return h(
             "div",
             null,
@@ -848,11 +877,12 @@
               h(TrashIcon, null),
               props.t(pending ? "moving" : "moveToTrash")
             ),
-            error62 && h("span", { className: "trash-error", role: "alert" }, props.t("moveFailed", { reason: error62 }))
+            error62 && h("span", { className: "trash-error", role: "alert" }, props.t("moveFailed", { reason: error62 })),
+            confirmation
           );
         }
         function RowAction(props) {
-          const { pending, error: error62, run } = useMove(props);
+          const { pending, error: error62, run, confirmation } = useMove(props);
           const [hovered, setHovered] = React.useState(false);
           const [focused, setFocused] = React.useState(false);
           const [dismissed, setDismissed] = React.useState(false);
@@ -928,7 +958,8 @@
               }
             }, h(TrashIcon, null)),
             position && h("span", { id: tooltipId, role: "tooltip", className: "trash-tooltip", style: position }, failure2 ?? label),
-            failure2 && h("span", { role: "alert", className: "trash-sr" }, failure2)
+            failure2 && h("span", { role: "alert", className: "trash-sr" }, failure2),
+            confirmation
           );
         }
         return {
@@ -977,8 +1008,7 @@
               return result;
             };
             const trash = {
-              listDistillAgents: () => host.listDistillAgents(),
-              distillSession: (id, preset) => host.distillSession(id, preset),
+              distillSession: (id) => host.distillSession(id),
               trashSession: (id) => write(
                 id,
                 () => host.trashSession(id),
@@ -1001,19 +1031,25 @@
             const moveToTrash = async (sessionId) => {
               unwrap(await trash.trashSession(sessionId));
             };
+            const distillSession = async (id) => {
+              const result = unwrap(await trash.distillSession(id));
+              savedFiles = [...savedFiles, { sessionId: id, path: result.path }];
+              for (const notify of savedListeners) notify();
+              return result;
+            };
             ctx.slots.inject("sidebar.workspaces.session.menu.item", () => ctx.slots.register({
               name: "sidebar.workspaces.session.menu.item",
               id: "trash-menu",
               order: 350,
               locale: namespace,
-              inject: () => ({ moveToTrash })
+              inject: () => ({ moveToTrash, distillSession })
             }, MenuItem));
             ctx.slots.inject("sidebar.workspaces.session.row.action", () => ctx.slots.register({
               name: "sidebar.workspaces.session.row.action",
               id: "trash-action",
               order: 50,
               locale: namespace,
-              inject: () => ({ moveToTrash })
+              inject: () => ({ moveToTrash, distillSession })
             }, RowAction));
             const t = ctx.locale.bind(namespace);
             ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
@@ -20903,21 +20939,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
   // dist/typert.remote-client.js
   var d_trash_trash_distillSession_parameter_0$schema$value;
   var d_trash_trash_distillSession_parameter_0$schema = () => d_trash_trash_distillSession_parameter_0$schema$value ??= external_exports.string();
-  var d_trash_trash_distillSession_parameter_1$schema$value;
-  var d_trash_trash_distillSession_parameter_1$schema = () => d_trash_trash_distillSession_parameter_1$schema$value ??= external_exports.string();
   var d_trash_trash_distillSession_result$schema$value;
   var d_trash_trash_distillSession_result$schema = () => d_trash_trash_distillSession_result$schema$value ??= external_exports.object({
     "path": external_exports.string(),
     "summary": external_exports.string(),
-    "mode": external_exports.union([external_exports.literal("agent"), external_exports.literal("prompt")])
+    "mode": external_exports.literal("compaction")
   });
   var d_trash_trash_emptyTrash_result$schema$value;
   var d_trash_trash_emptyTrash_result$schema = () => d_trash_trash_emptyTrash_result$schema$value ??= external_exports.number();
-  var d_trash_trash_listDistillAgents_result$schema$value;
-  var d_trash_trash_listDistillAgents_result$schema = () => d_trash_trash_listDistillAgents_result$schema$value ??= external_exports.array(external_exports.object({
-    "id": external_exports.string(),
-    "name": external_exports.string()
-  }));
   var d_trash_trash_listTrash_result$schema$value;
   var d_trash_trash_listTrash_result$schema = () => d_trash_trash_listTrash_result$schema$value ??= external_exports.array(external_exports.tuple([external_exports.string(), external_exports.object({
     "purgePending": external_exports.union([external_exports.undefined(), external_exports.literal(false), external_exports.literal(true)]).optional().describe("Host retains a private purge receipt; show diagnosis and allow deletion retry."),
@@ -20940,8 +20969,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
   var d_trash_trash_trashSession_result$schema = () => d_trash_trash_trashSession_result$schema$value ??= external_exports.void();
   var d_trash_trash_distillSession_parameter_0_strict$schema$value;
   var d_trash_trash_distillSession_parameter_0_strict$schema = () => d_trash_trash_distillSession_parameter_0_strict$schema$value ??= external_exports.string();
-  var d_trash_trash_distillSession_parameter_1_strict$schema$value;
-  var d_trash_trash_distillSession_parameter_1_strict$schema = () => d_trash_trash_distillSession_parameter_1_strict$schema$value ??= external_exports.string();
   var d_trash_trash_removeFromTrash_parameter_0_strict$schema$value;
   var d_trash_trash_removeFromTrash_parameter_0_strict$schema = () => d_trash_trash_removeFromTrash_parameter_0_strict$schema$value ??= external_exports.string();
   var d_trash_trash_restoreSession_parameter_0_strict$schema$value;
@@ -20970,31 +20997,15 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
               create: d_trash_trash_distillSession_parameter_0_strict$schema,
               jsonSchema: { "type": "string" }
             }
-          },
-          {
-            name: "agentPresetId",
-            source: "json",
-            codec: {
-              mode: "strict",
-              typeSymbol: "d-trash#trash/distillSession:agentPresetId",
-              create: d_trash_trash_distillSession_parameter_1$schema,
-              jsonSchema: { "type": "string" }
-            },
-            strictCodec: {
-              mode: "strict",
-              typeSymbol: "d-trash#trash/distillSession:agentPresetId",
-              create: d_trash_trash_distillSession_parameter_1_strict$schema,
-              jsonSchema: { "type": "string" }
-            }
           }
         ],
         result: {
           mode: "strict",
           typeSymbol: "d-trash/types#DistillResult",
           create: d_trash_trash_distillSession_result$schema,
-          jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "enum": ["agent", "prompt"] } }, "required": ["path", "summary", "mode"], "additionalProperties": true }
+          jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "const": "compaction" } }, "required": ["path", "summary", "mode"], "additionalProperties": true }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 253, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 248, "column": 9 }
       },
       "trash/emptyTrash": {
         service: "trash",
@@ -21007,19 +21018,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_emptyTrash_result$schema,
           jsonSchema: { "type": "number" }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 222, "column": 9 }
-      },
-      "trash/listDistillAgents": {
-        service: "trash",
-        invocation: { kind: "direct" },
-        parameters: [],
-        result: {
-          mode: "strict",
-          typeSymbol: "d-trash#trash/listDistillAgents:result",
-          create: d_trash_trash_listDistillAgents_result$schema,
-          jsonSchema: { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "required": ["id", "name"], "additionalProperties": true } }
-        },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 247, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 223, "column": 9 }
       },
       "trash/listTrash": {
         service: "trash",
@@ -21032,7 +21031,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_listTrash_result$schema,
           jsonSchemaError: "typert tool schema: unsupported selected tuple type"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 428, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 423, "column": 9 }
       },
       "trash/removeFromTrash": {
         service: "trash",
@@ -21062,7 +21061,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_removeFromTrash_result$schema,
           jsonSchema: { "type": "boolean" }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 213, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 214, "column": 9 }
       },
       "trash/restoreSession": {
         service: "trash",
@@ -21092,7 +21091,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_restoreSession_result$schema,
           jsonSchemaError: "typert tool schema: unsupported void value"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 186, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 187, "column": 9 }
       },
       "trash/trashSession": {
         service: "trash",
@@ -21122,7 +21121,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_trashSession_result$schema,
           jsonSchemaError: "typert tool schema: unsupported void value"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 154, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 155, "column": 9 }
       }
     }
   }, external_exports);

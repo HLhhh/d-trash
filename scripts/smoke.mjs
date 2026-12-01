@@ -13,7 +13,7 @@ const { default: remoteInfo } = await import(`${manifest.name}/remote`)
 assert.equal(manifest.name, 'd-trash')
 assert.equal(TYPERT.package, manifest.name)
 assert.equal(remoteInfo.package, manifest.name)
-const methods = ['distillSession', 'emptyTrash', 'listDistillAgents', 'listTrash', 'removeFromTrash', 'restoreSession', 'trashSession']
+const methods = ['distillSession', 'emptyTrash', 'listTrash', 'removeFromTrash', 'restoreSession', 'trashSession']
 assert.deepEqual(Object.keys(remoteInfo.methods).sort(), methods.map(method => `trash/${method}`))
 
 const records = new Map()
@@ -57,9 +57,9 @@ assert.equal(ctx.trash.name, 'trash')
 assert.equal(trash.typertRemote.namespace, 'trash')
 assert.equal(opened, 0)
 assert.deepEqual(remoteMethods(trash).map(x => x.method).sort(),
-  ['distillSession', 'emptyTrash', 'listDistillAgents', 'listTrash', 'removeFromTrash', 'restoreSession', 'trashSession'])
-assert.equal(TYPERT.invocations.length, 7)
-assert.equal(remoteInfo.descriptors.length, 7)
+  ['distillSession', 'emptyTrash', 'listTrash', 'removeFromTrash', 'restoreSession', 'trashSession'])
+assert.equal(TYPERT.invocations.length, 6)
+assert.equal(remoteInfo.descriptors.length, 6)
 await Promise.all([trash.listTrash(), trash.listTrash()])
 assert.equal(opened, 1)
 
@@ -155,7 +155,7 @@ class TestRemote extends Service {
   get workspace() { return this.ctx['remote.workspace'] }
   async $mount(contribution) {
     assert.equal(contribution.package, manifest.name)
-    assert.equal(contribution.descriptors.length, 7)
+    assert.equal(contribution.descriptors.length, 6)
     const wire = contribution.methods['trash/trashSession'].input().create().parse({ sessionId: 'probe' })
     assert.equal(wire.sessionId, 'probe')
     await mountBarrier
@@ -165,14 +165,10 @@ class TestRemote extends Service {
         calls++
         if (rejectMove) return { ok: false, error: { message: 'denied' } }
         return clientRemote.trash.trashSession(id)
-      }, async listDistillAgents() {
-        panelCalls.push(['listDistillAgents'])
-        if (panelFailures.listDistillAgents) return { ok: false, error: { message: 'preset loading failed' } }
-        return { ok: true, value: [{ id: 'preset-one', name: 'Preset One' }, { id: '__manual__', name: '' }] }
-      }, async distillSession(id, preset) {
-        panelCalls.push(['distillSession', id, preset])
-        if (panelFailures.distillSession) return { ok: false, error: { message: 'Distill [agent]: injected failure' } }
-        return { ok: true, value: { path: `/synthetic/${id}-distill.md`, summary: 'Saved summary', mode: preset === '__manual__' ? 'prompt' : 'agent' } }
+      }, async distillSession(id) {
+        panelCalls.push(['distillSession', id])
+        if (panelFailures.distillSession) return { ok: false, error: { message: 'Distill [compaction]: injected failure' } }
+        return { ok: true, value: { path: `/synthetic/${id}-distill.md`, summary: 'Saved summary', mode: 'compaction' } }
       }, ...Object.fromEntries(['listTrash', 'restoreSession', 'removeFromTrash', 'emptyTrash'].map(method => [method, async (...args) => {
         panelCalls.push([method, ...args])
         if (panelFailures[method] === 'throw') throw new Error(`transport ${method}`)
@@ -226,6 +222,9 @@ const menu = mount(entries.get('trash-menu'), { useMenuOpenState: () => [true, o
 let tree = menu.render()
 let button = find(tree, x => x.type === 'button')
 button.props.onClick(); button.props.onClick()
+assert.equal(calls, 0, 'opening the chooser cannot move a session')
+find(menu.render(), x => x.type === 'button' && x.children[0] === 'Move directly').props.onClick()
+find(menu.render(), x => x.type === 'button' && x.children[0] === 'Move directly').props.onClick()
 await tick()
 assert.equal(calls, 1)
 assert.equal(dismissed, true)
@@ -235,6 +234,7 @@ rejectMove = true
 dismissed = false
 const failedMenu = mount(entries.get('trash-menu'), { useMenuOpenState: () => [true, open => { dismissed = !open }] })
 find(failedMenu.render(), x => x.type === 'button').props.onClick()
+find(failedMenu.render(), x => x.type === 'button' && x.children[0] === 'Move directly').props.onClick()
 await tick()
 assert.equal(dismissed, false)
 assert.match(find(failedMenu.render(), x => x.props.role === 'alert').children.join(''), /denied/)
@@ -283,6 +283,7 @@ for (const callback of timers.values()) callback()
 tree = row.render()
 assert.ok(find(tree, x => x.props.role === 'tooltip'))
 find(tree, x => x.type === 'button').props.onClick()
+find(row.render(), x => x.type === 'button' && x.children[0] === '直接收进').props.onClick()
 await tick()
 assert.equal(calls, 3)
 row.unmount()
@@ -313,7 +314,7 @@ assert.equal(dictionaries, null)
 await uiContext.fiber.dispose()
 await ctx.fiber.dispose()
 assert.equal(closed, 1)
-console.log('PASS: Host registration/lifecycle, 7 Remote codecs, named wire dispatch, real Cordis Client inject checks and menu/hover calls, bilingual copy, failures, duplicate clicks, tooltip cleanup')
+console.log('PASS: Host registration/lifecycle, 6 Remote codecs, named wire dispatch, real Cordis Client inject checks and menu/hover calls, bilingual copy, failures, duplicate clicks, tooltip cleanup')
 
 await import('./host-regressions.mjs')
 await import('./generator-regressions.mjs')

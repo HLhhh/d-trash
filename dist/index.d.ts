@@ -2,8 +2,8 @@ import { Service, type Context } from '@deepseek-ai/cordis';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import Schema from '@deepseek-ai/schemastery';
-import { type DistillReader, type DistillExecutor } from './distill.js';
-import type { DistillResult, DistillAgentPreset } from './types.js';
+import { type DistillReader, type DistillCompaction, type ResolveAgent, type ArtifactWriter } from './distill.js';
+import type { DistillResult } from './types.js';
 import { type TrashRecord } from './types.js';
 export type { TrashRecord } from './types.js';
 declare module '@deepseek-ai/cordis' {
@@ -17,7 +17,10 @@ export interface Config {
 export declare const Config: Schema<Config>;
 export interface DistillDependencies {
     reader?: DistillReader;
-    executor?: DistillExecutor;
+    resolveAgent?: ResolveAgent;
+    compaction?: DistillCompaction;
+    timeoutMs?: number;
+    writeArtifact?: ArtifactWriter;
 }
 /** Host-only owner of trash markers and their archive/restore operations. */
 export default class TrashService extends TypertRemoteService {
@@ -52,8 +55,7 @@ export default class TrashService extends TypertRemoteService {
     removeFromTrash(sessionId: SessionId): Promise<boolean>;
     /** Each item commits independently; failures retain markers and name their stages. */
     emptyTrash(): Promise<number>;
-    listDistillAgents(): Promise<DistillAgentPreset[]>;
-    distillSession(sessionId: SessionId, agentPresetId: string): Promise<DistillResult>;
+    distillSession(sessionId: SessionId): Promise<DistillResult>;
     private report;
     private operation;
     /** Use already-open receipts after rename, otherwise obtain an actual stat.

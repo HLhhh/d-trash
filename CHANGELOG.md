@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - macOS Move to system trash and Empty Trash now work when `.Trash` is writable but directory open is denied. The preferred dirfd move remains; permission/capability open failures use synchronous path/identity checks followed by atomic exclusive rename, without an await gap or copy/delete fallback. This fallback cannot prevent another process replacing the parent and does not provide dirfd-level protection. Synthetic-home regressions cover injected EPERM, complete payloads, replacement refusal, both exclusive-rename branches and retries; real Trash GUI acceptance remains pending.
 
+### Changed
+
+- Move to Trash now asks whether to distill the session core first using DSH context compaction, saving Markdown before moving. Direct move skips compaction; failures explicitly allow retry or a separate direct-move choice, without silently moving or inventing output. Saved file paths remain available in the panel until reload. The old panel button, agent selector and transcript-prompt path are removed. Bilingual synthetic regressions cover cancellation, failures, file writes, concurrency and session-state preservation; installed rc.5 discovery verifies the contract, while real-model and GUI acceptance remain pending.
+
 ## [0.3.0] - 2026-12-01
 
 Windows native moves stay disabled until a proven recycle-only contract exists; macOS moves sessions to its Trash. Trash rows show a copyable session ID, and any row can be distilled into Markdown with an agent preset chosen per run.

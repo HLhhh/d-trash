@@ -5,9 +5,9 @@ import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
 import Schema from '@deepseek-ai/schemastery'
-import { SessionDistiller, DistillError, type DistillReader, type DistillExecutor } from './distill.js'
-import { sessionReader, agentExecutor, listDistillAgents } from './distill-host.js'
-import type { DistillResult, DistillAgentPreset } from './types.js'
+import { SessionDistiller, DistillError, type DistillReader, type DistillCompaction, type ResolveAgent, type ArtifactWriter } from './distill.js'
+import { sessionReader, compactionServices } from './distill-host.js'
+import type { DistillResult } from './types.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SessionPurger, PurgeError, type PurgeIntent } from './purge.js'
@@ -52,7 +52,7 @@ export interface Config { distillDir: string }
 export const Config: Schema<Config> = Schema.object({
   distillDir: Schema.string().default(''),
 })
-export interface DistillDependencies { reader?: DistillReader; executor?: DistillExecutor }
+export interface DistillDependencies { reader?: DistillReader; resolveAgent?: ResolveAgent; compaction?: DistillCompaction; timeoutMs?: number; writeArtifact?: ArtifactWriter }
 
 /** Host-only owner of trash markers and their archive/restore operations. */
 export default class TrashService extends TypertRemoteService {
@@ -80,11 +80,12 @@ export default class TrashService extends TypertRemoteService {
       return persistence.stat(id)
     }, (id, stage) => this.report(id, stage, 'ok'))
     this.operationLog = new OperationLog(id => this.logHome(id), line => this.ctx.logger.info(line))
+    const services = compactionServices(ctx)
     this.distiller = new SessionDistiller(dependencies.reader ?? sessionReader(() => {
       const persistence = this.ctx.get('sessionPersistence')
       if (!persistence) throw new Error('TrashService requires sessionPersistence')
       return persistence
-    }, id => this.purger.home(id)), dependencies.executor ?? agentExecutor(ctx), config.distillDir)
+    }, id => this.purger.home(id)), dependencies.resolveAgent ?? services.resolveAgent, dependencies.compaction ?? services.compaction, config.distillDir, dependencies.timeoutMs, dependencies.writeArtifact)
     ctx.effect(() => async () => {
       this.stopped = true
       this.distiller.dispose()
@@ -243,24 +244,18 @@ export default class TrashService extends TypertRemoteService {
     }, 'summary', () => `${deleted} deleted, ${failed} failed, ${deferred} queued`))
   }
 
-  @Remote('listDistillAgents')
-  async listDistillAgents(): Promise<DistillAgentPreset[]> {
-    if (this.stopped) throw new Error('Trash Host is unloading')
-    return listDistillAgents(this.ctx)
-  }
-
   @Remote('distillSession')
-  async distillSession(sessionId: SessionId, agentPresetId: string): Promise<DistillResult> {
+  async distillSession(sessionId: SessionId): Promise<DistillResult> {
     if (this.stopped) throw new Error('Trash Host is unloading')
     return this.forSession(sessionId, async () => {
       await this.operationLog.write('distill', sessionId, 'started', 'ok')
       try {
         if (this.stopped) throw new Error('Trash Host is unloading')
         const record = (await this.domain()).table('trash').get(sessionId)
-        if (!record || record.purge || !this.workspaceRegistry().archivedSessionIds.includes(sessionId)) {
-          throw new Error('Session must be in trash without pending cleanup')
+        if (record?.purge || record?.deferredAt !== undefined) {
+          throw new Error('Session has pending cleanup')
         }
-        const result = await this.distiller.run(sessionId, agentPresetId)
+        const result = await this.distiller.run(sessionId)
         await this.operationLog.write('distill', sessionId, 'completed', 'ok', result.mode)
         return result
       } catch (error) {
