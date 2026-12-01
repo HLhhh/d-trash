@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS「移入系统回收站 / 清空」现在支持可写但拒绝打开目录的 `.Trash`。仍优先 dirfd 移动；open 权限/能力错误时，以同步路径/身份校验紧接原子排他 rename，无 await 窗口、无 copy/删除兜底。此回退不能阻止其它进程替换父目录，不提供 dirfd 级防护。合成 home 回归覆盖注入 EPERM、完整内容、替换拒绝、两级排他移动及失败重试；真实废纸篓 GUI 验收仍待进行。
+
 ## [0.3.0] - 2026-12-01
 
 Windows 原生移动在拿到可证明的「只回收」契约前保持禁用；macOS 则把会话移入废纸篓。回收站每行显示可复制的 sessionId，并可选择 agent preset 把会话提炼成 Markdown。

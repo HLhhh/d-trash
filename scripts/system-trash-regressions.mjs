@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { lstat, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { join } from 'node:path'
 import { fixture } from './phase4-fixture.mjs'
 import { NativeSystemTrash, requireSameDevice } from '../dist/system-trash.js'
@@ -12,6 +13,16 @@ async function test(name, run) {
   finally { await f.dispose() }
 }
 const absent = path => assert.rejects(lstat(path), { code: 'ENOENT' })
+// Compare every fixture entry and byte, including old generations and nested data.
+async function payloadTree(path) {
+  const entries = []
+  for (const name of (await readdir(path)).sort()) {
+    const child = join(path, name), info = await lstat(child)
+    entries.push([name, info.isDirectory() ? await payloadTree(child) : (await readFile(child)).toString('hex')])
+  }
+  return entries
+}
+const deniedOpen = (code = 'EPERM') => async () => { throw Object.assign(Error(`injected open ${code}`), { code }) }
 const legacy = async (f, { moved = true, deleting = false, logsDeleted = false } = {}) => {
   const source = f.directory('a'), identity = await lstat(source, { bigint: true })
   const staging = join(f.home, 'sessions.trash-purge-staging')
@@ -158,14 +169,117 @@ if (process.platform === 'darwin') await test('macOS native exclusive rename use
   // Exercises renameatx_np dirfd ABI in a temporary .Trash, never the real ~/.Trash.
   const home = join(f.home, 'synthetic-user')
   await mkdir(home)
-  f.trash.purger.systemTrash = new NativeSystemTrash('darwin', () => home)
+  let opened = 0
+  f.trash.purger.systemTrash = new NativeSystemTrash('darwin', () => home, undefined, {
+    openDirectory: async (path, flags) => { opened++; return open(path, flags) },
+  })
   await f.trash.removeFromTrash('a')
+  assert.equal(opened, 1)
   const [name] = await readdir(join(home, '.Trash'))
   assert.match(name, /^d-trash-/)
   assert.equal(await readFile(join(home, '.Trash', name, 'session.v4.jsonl'), 'utf8'), 'SYNTHETIC TEST LOG ONLY\n')
 })
 else console.log('SKIP: system-trash macOS native exclusive rename (requires macOS; Windows native moves are disabled)')
 if (process.platform === 'darwin') {
+  for (const code of ['EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']) await test(`macOS open ${code} falls back to native exclusive path rename with complete payload`, async f => {
+    await f.create()
+    const home = join(f.home, 'synthetic-user'), source = f.directory('a')
+    await mkdir(home)
+    await mkdir(join(source, 'nested'))
+    await writeFile(join(source, 'nested', '中文 payload.bin'), Buffer.from([0, 1, 255, 10]))
+    const before = await payloadTree(source), identity = await lstat(source, { bigint: true })
+    let opened = 0
+    f.trash.purger.systemTrash = new NativeSystemTrash('darwin', () => home, undefined, {
+      async openDirectory(path, flags) {
+        opened++
+        assert.equal(path, join(home, '.Trash'))
+        assert.equal(flags, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+        return deniedOpen(code)()
+      },
+    })
+    assert.equal(await f.trash.removeFromTrash('a'), true)
+    assert.equal(opened, 1)
+    await absent(source)
+    const names = await readdir(join(home, '.Trash'))
+    assert.equal(names.length, 1); assert.match(names[0], /^d-trash-/)
+    const target = join(home, '.Trash', names[0])
+    assert.equal((await lstat(target, { bigint: true })).ino, identity.ino)
+    assert.deepEqual(await payloadTree(target), before)
+    assert.equal(f.medium.size, 0)
+  })
+  for (const replacement of ['symlink', 'directory']) await test(`macOS EPERM fallback rejects ${replacement} replacement before synchronous validation`, async f => {
+    await f.create()
+    const home = join(f.home, 'synthetic-user'), outside = join(f.home, 'outside')
+    const trash = join(home, '.Trash'), held = join(home, 'original-trash')
+    await mkdir(trash, { recursive: true }); await mkdir(outside)
+    const source = f.directory('a'), identity = await lstat(source, { bigint: true }), before = await payloadTree(source)
+    const native = new NativeSystemTrash('darwin', () => home, undefined, { openDirectory: deniedOpen() })
+    let checked = 0
+    await assert.rejects(native.move(source, identity, async () => {
+      checked++
+      await rename(trash, held)
+      if (replacement === 'symlink') await symlink(outside, trash)
+      else await mkdir(trash)
+    }), /Unsafe system trash directory path|System trash identity changed/)
+    assert.equal(checked, 1)
+    assert.equal((await lstat(source, { bigint: true })).ino, identity.ino)
+    assert.deepEqual(await payloadTree(source), before)
+    for (const path of [outside, held, trash]) assert.deepEqual(await readdir(path), [])
+  })
+  await test('macOS fallback final-gate failure retains Host intent and full payload for retry', async f => {
+    await f.create()
+    const home = join(f.home, 'synthetic-user'); await mkdir(home)
+    const source = f.directory('a'), before = await payloadTree(source)
+    const native = new NativeSystemTrash('darwin', () => home, undefined, { openDirectory: deniedOpen() })
+    f.trash.purger.systemTrash = { move: (source, identity, recheck) => native.move(source, identity, async () => {
+      await recheck(); throw Error('fallback final gate failed')
+    }) }
+    await assert.rejects(f.trash.removeFromTrash('a'), /fallback final gate failed/)
+    assert.ok(f.medium.get('a').purge.moving); assert.ok(f.archived.has('a')); assert.ok(f.members.has('a'))
+    assert.deepEqual(await payloadTree(source), before)
+    assert.deepEqual(await readdir(join(home, '.Trash')), [])
+    f.trash.purger.systemTrash = native
+    assert.equal(await f.trash.removeFromTrash('a'), true)
+    await absent(source)
+    const [name] = await readdir(join(home, '.Trash'))
+    assert.deepEqual(await payloadTree(join(home, '.Trash', name)), before)
+  })
+  for (const fallback of [false, true]) {
+    for (const nonempty of [false, true]) await test(`macOS ${fallback ? 'path fallback' : 'dirfd'} RENAME_EXCL preserves ${nonempty ? 'nonempty' : 'empty'} collision and source`, async f => {
+      await f.create()
+      const home = join(f.home, 'synthetic-user'), trash = join(home, '.Trash')
+      const uuid = '00000000-0000-4000-8000-000000000000', target = join(trash, `d-trash-${uuid}`)
+      await mkdir(target, { recursive: true })
+      if (nonempty) await writeFile(join(target, 'existing'), 'KEEP EXISTING')
+      const source = f.directory('a'), before = await payloadTree(source), collision = await payloadTree(target)
+      const native = new NativeSystemTrash('darwin', () => home, undefined, {
+        ...(fallback ? { openDirectory: deniedOpen() } : {}), randomUUID: () => uuid,
+      })
+      await assert.rejects(native.move(source, await lstat(source, { bigint: true }), async () => {}), /rename(at)?x_np errno/)
+      assert.deepEqual(await payloadTree(source), before)
+      assert.deepEqual(await payloadTree(target), collision)
+    })
+    await test(`macOS ${fallback ? 'path fallback' : 'dirfd'} cross-device gate retains complete source`, async f => {
+      await f.create()
+      const home = join(f.home, 'synthetic-user'); await mkdir(home)
+      const source = f.directory('a'), before = await payloadTree(source), identity = await lstat(source, { bigint: true })
+      const native = new NativeSystemTrash('darwin', () => home, undefined, {
+        ...(fallback ? { openDirectory: deniedOpen() } : {}),
+      })
+      await assert.rejects(native.move(source, { ...identity, dev: -1n }, () => assert.fail('cross-device must precede mutation gate')), { code: 'EXDEV' })
+      assert.deepEqual(await payloadTree(source), before)
+      assert.deepEqual(await readdir(join(home, '.Trash')), [])
+    })
+  }
+  await test('macOS unexpected open I/O failure refuses without fallback', async f => {
+    await f.create()
+    const home = join(f.home, 'synthetic-user'); await mkdir(home)
+    const source = f.directory('a'), before = await payloadTree(source)
+    const native = new NativeSystemTrash('darwin', () => home, undefined, { openDirectory: deniedOpen('EIO') })
+    await assert.rejects(native.move(source, await lstat(source, { bigint: true }), () => assert.fail('no fallback on EIO')), { code: 'EIO' })
+    assert.deepEqual(await payloadTree(source), before)
+    assert.deepEqual(await readdir(join(home, '.Trash')), [])
+  })
   for (const replacement of ['symlink', 'directory']) await test(`macOS dirfd survives destination parent replacement by ${replacement}`, async f => {
     await f.create()
     const home = join(f.home, 'synthetic-user'), outside = join(f.home, 'outside')

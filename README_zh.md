@@ -79,7 +79,7 @@ agent 返回后、任何目录创建前重新校验最近现存父目录，创�
 
 回收站状态只由 Host 服务写入。普通可观测回收站为 **`marker ∩ archived`**：原生归档不会创建 marker；原生取消归档后会话立即退出交集，Host 下次读取时清理滞留 marker。原生归档、置顶行为不变。
 
-移入系统回收站先校验 JSONL 路径和文件系统身份。Host 使用与 backend 兼容的写租约：POSIX 对既有 `session.lock` 使用官方 `flock`，Windows 经 Koffi 获取同名内核信号量；持久化只含源路径的移动 intent，复核身份与归档+marker 门禁，将整个目录移入同卷系统回收站，确认源不在后释放租约。之后清理工作区成员、归档和 marker，并尝试清理投影缓存。macOS 以 `O_DIRECTORY|O_NOFOLLOW` 打开并校验 `.Trash`，再相对于目录句柄调用排他 `renameatx_np`，不用 Finder/osascript 或权限申请接口。父路径替换不能重定向目标；若原目录被并发改名，日志可能进入该已打开目录而不在系统当前废纸篓 UI 内。Windows 原生移动已禁用：官方 `FOFX_RECYCLEONDELETE` 文档不足以证明不可回收时保留源。只读路径/卷/bin 门禁仍在，但即使预检通过也拒绝；不创建或执行 COM 删除任务。其它平台、跨卷、系统回收站不可用时明确拒绝，不 copy、不物理删除兜底。
+移入系统回收站先校验 JSONL 路径和文件系统身份。Host 使用与 backend 兼容的写租约：POSIX 对既有 `session.lock` 使用官方 `flock`，Windows 经 Koffi 获取同名内核信号量；持久化只含源路径的移动 intent，复核身份与归档+marker 门禁，将整个目录移入同卷系统回收站，确认源不在后释放租约。之后清理工作区成员、归档和 marker，并尝试清理投影缓存。macOS 优先以 `O_DIRECTORY|O_NOFOLLOW` 打开并校验 `.Trash`，再相对于目录句柄调用排他 `renameatx_np`；此分支父路径替换不能重定向目标，原目录被并发改名时可能不在系统当前废纸篓 UI 内。可写不可读废纸篓的 open 被拒或不受支持时，先完成源 recheck，再同步复核 canonical、目录类型、dev/ino 与同设备，校验到排他 `renamex_np` 之间无 await。此回退提供「同步校验 + 原子 rename」，无法固定父目录来防止其它进程替换它。两级都不用 Finder/osascript 或权限申请接口。Windows 原生移动已禁用：官方 `FOFX_RECYCLEONDELETE` 文档不足以证明不可回收时保留源。只读路径/卷/bin 门禁仍在，但即使预检通过也拒绝；不创建或执行 COM 删除任务。其它平台、跨卷、系统回收站不可用时明确拒绝，不 copy、不物理删除兜底。
 
 失败保留持久凭据。恢复检查源：仍在且身份匹配则撤销未迁移 intent，重新走完整门禁；源不在则继续清记录，不猜系统目标路径。旧 staging 凭据仍可恢复，macOS 校验后将剩余目录移入系统回收站；Windows 拒绝并保留内容与凭据，不递归删除。待清理诊断独立于普通回收站交集展示。
 
@@ -97,7 +97,7 @@ agent 返回后、任何目录创建前重新校验最近现存父目录，创�
 | Cordis | peer `^4.1.0` |
 | 原生文件系统支持 | POSIX：`@deepseek-ai/node-addon-system` peer `^0.1.2`；Windows：运行依赖 `koffi` 3.1.1 |
 | Node.js | `^22.19.0 || >=24.0.0` |
-| Host 平台 | 5.2 评审修复：macOS 临时用户目录的真实 dirfd 移动和父目录替换回归；Windows 原生移动安全拒绝（无 COM 删除）。macOS 真实废纸篓 GUI 与 Windows 原生拒绝验收待进行。历史第 4 期 Windows 流程：维护者已于 2026-11-25 在 DSH 桌面 GUI 真机验证（安装、侧栏入口、收进回收站、恢复、彻底删除、清空）。Windows 专属的原生回归用例尚未运行。 |
+| Host 平台 | 5.2 评审修复：macOS 临时用户目录的真实 dirfd/路径回退移动、注入 open 拒绝及父目录替换回归；Windows 原生移动安全拒绝（无 COM 删除）。macOS 真实废纸篓 GUI 与 Windows 原生拒绝验收待进行。历史第 4 期 Windows 流程：维护者已于 2026-11-25 在 DSH 桌面 GUI 真机验证（安装、侧栏入口、收进回收站、恢复、彻底删除、清空）。Windows 专属的原生回归用例尚未运行。 |
 | 会话 backend | 移入系统回收站仅支持 JSONL；POSIX 要求既有锁文件，Windows 无锁文件要求；路径、身份不可靠或原生互斥不可用时明确拒绝 |
 
 历史第 4 期 Windows GUI 删除流程已由维护者于 2026-11-25 真机验证，不代表 5.2 系统回收站已验收；Windows 专属的原生回归用例与 rc.2 桌面 GUI 未运行。[Windows 自检命令](./docs/DETAIL.md#windows-self-check) 与 [5.2 真机步骤](./docs/DETAIL.md#p52-manual-acceptance) 只使用合成临时 home。
@@ -109,6 +109,7 @@ peer 区间允许兼容更新，不代表后续 DSH 版本已验收。升级后�
 - Client 移除通知为 best effort，断线后不重放；`removed/ok` 仅代表本地 emit 返回，不是客户端回执，较早的 Host 监听器抛错也可能阻断下发。重连由官方 catalog 全量读取修复；原生后续 re-add、subagent lineage 保留和搜索同步仍由 DSH 负责。新增 transport/catalog 隔离探针使用安装版 rc.5 合成数据，探针本身不等于 GUI 或 Windows 真机验收。
 - 已加载/已 enter 的会话可能长期由 DSH 持有写租约。删除/清空遇到 lock-busy 会先排队，保留日志、归档和工作区归属；重启 DSH 后 Host 自动重试，若仍 busy 则保留到下次启动，也可手动再次移入系统回收站。启动扫描在后台执行，服务未就绪时退避重试，其它错误按阶段报告。官方无公开卸载/close API；插件不释放其它所有者的句柄，不绕过租约、不 unlink 活锁文件、不夺锁。
 - 保留附件、工作区文件、Git worktree、产物、服务端日志、备份及其它插件快照。
+- macOS 废纸篓可写不可读时，回退为「同步校验 + 原子排他 rename」，路径与身份校验项全部保留；这不是跨进程强一致、不是 dirfd 级防护，另一进程仍可能在校验与 rename 之间替换父目录。能取得目录句柄时仍优先使用更强的 dirfd 分支；失败不 copy、不永久删除兜底。
 - 日志在用户或系统清空系统回收站前保留系统层面恢复可能。插件无法感知何时清空，不承诺不可恢复；macOS 不保证「放回原处 / Put Back」元数据，可能需要手动移回原路径。系统恢复不会自动补回已清理的插件/原生 registry 记录。Windows 即使固定本地盘和同卷 bin 预检成功也拒绝原生移动，本版本重试无法启用回收；普通收进、恢复、提炼与已无日志的记录清理仍可用。搜索仍依赖 DSH 同步；投影缓存清理失败只记 warning。
 - 回收站会话仍属于归档集合，原生「显示已归档 / 全部对话」视图仍可显示。
 - 操作不是跨服务或跨进程事务。凭据支持进程崩溃后恢复，不保证断电级目录 `fsync`；无凭据的陌生暂存目录保留。

@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { constants, lstatSync, realpathSync } from 'node:fs';
 import { lstat, mkdir, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, win32 } from 'node:path';
@@ -10,6 +10,18 @@ export function requireSameDevice(source, destination) {
 }
 /** HRESULT is a signed 32-bit LONG, including when a test supplies uint32. */
 export const hresultSucceeded = (result) => (result | 0) >= 0;
+function inspectMacDirectory(path) {
+    const identity = lstatSync(path, { bigint: true });
+    if (!identity.isDirectory() || identity.isSymbolicLink() || realpathSync(path) !== path) {
+        throw new Error('Unsafe system trash directory path');
+    }
+    return identity;
+}
+function requireDirectoryIdentity(actual, expected) {
+    if (!actual.isDirectory() || actual.dev !== expected.dev || actual.ino !== expected.ino) {
+        throw new Error('System trash identity changed');
+    }
+}
 async function nativeWindowsPreflight() {
     const koffi = (await import('koffi')).default;
     const kernel = koffi.load('kernel32.dll'), shell = koffi.load('shell32.dll');
@@ -38,10 +50,12 @@ export class NativeSystemTrash {
     platform;
     userHome;
     windowsPreflight;
-    constructor(platform = process.platform, userHome = homedir, windowsPreflight = nativeWindowsPreflight) {
+    macOS;
+    constructor(platform = process.platform, userHome = homedir, windowsPreflight = nativeWindowsPreflight, macOS = {}) {
         this.platform = platform;
         this.userHome = userHome;
         this.windowsPreflight = windowsPreflight;
+        this.macOS = macOS;
     }
     async move(source, identity, recheck) {
         if (this.platform !== 'darwin' && this.platform !== 'win32')
@@ -74,35 +88,53 @@ export class NativeSystemTrash {
         }
         const koffi = (await import('koffi')).default;
         const home = this.userHome();
-        if (!await isCanonicalPath(home))
-            throw new Error('Unsafe user home');
+        const homeIdentity = inspectMacDirectory(home);
         const trash = join(home, '.Trash');
         await mkdir(trash, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST')
             throw error; });
-        if (!await isCanonicalPath(trash))
-            throw new Error('Unsafe system trash directory');
-        const destination = await lstat(trash, { bigint: true });
-        if (!destination.isDirectory())
-            throw new Error('Unsafe system trash directory');
+        const destination = inspectMacDirectory(trash);
         requireSameDevice(identity, destination);
+        const name = `d-trash-${(this.macOS.randomUUID ?? randomUUID)()}`;
+        const lib = koffi.load('/usr/lib/libSystem.B.dylib');
+        const failedRename = (api) => {
+            const errno = koffi.errno();
+            throw Object.assign(new Error(`Move to system trash failed (${api} errno ${errno})`), { code: errno === 18 ? 'EXDEV' : 'ETRASH' });
+        };
         // Pin the checked directory. A later parent rename/symlink replacement must
         // never redirect this operation into a different directory.
-        const handle = await open(trash, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+        let handle;
+        try {
+            handle = await (this.macOS.openDirectory ?? open)(trash, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+        }
+        catch (error) {
+            if (!['EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code ?? ''))
+                throw error;
+            const rename = lib.func('int renamex_np(const char *from, const char *to, unsigned int flags)');
+            const target = join(trash, name);
+            await recheck();
+            // Writable-but-unreadable Trash cannot be pinned with a directory fd.
+            // All final checks and the exclusive atomic rename are synchronous: no
+            // same-process await window. This is NOT dirfd protection or cross-process
+            // strong consistency; another process can still replace a checked parent.
+            requireDirectoryIdentity(inspectMacDirectory(home), homeIdentity);
+            const current = inspectMacDirectory(trash);
+            requireDirectoryIdentity(current, destination);
+            requireSameDevice(identity, current);
+            requireDirectoryIdentity(inspectMacDirectory(source), identity);
+            if (rename(source, target, 0x4) !== 0)
+                failedRename('renamex_np');
+            return;
+        }
         try {
             const held = await handle.stat({ bigint: true });
-            if (!held.isDirectory() || held.dev !== destination.dev || held.ino !== destination.ino)
-                throw new Error('System trash identity changed');
+            requireDirectoryIdentity(held, destination);
             requireSameDevice(identity, held);
-            const name = `d-trash-${randomUUID()}`;
-            const lib = koffi.load('/usr/lib/libSystem.B.dylib');
             const rename = lib.func('int renameatx_np(int fromfd, const char *from, int tofd, const char *to, unsigned int flags)');
             await recheck();
             // Darwin AT_FDCWD=-2; RENAME_EXCL=0x4 atomically rejects collisions.
             // The target is a basename relative to the held fd, never a path via .Trash.
-            if (rename(-2, source, handle.fd, name, 0x4) !== 0) {
-                const errno = koffi.errno();
-                throw Object.assign(new Error(`Move to system trash failed (renameatx_np errno ${errno})`), { code: errno === 18 ? 'EXDEV' : 'ETRASH' });
-            }
+            if (rename(-2, source, handle.fd, name, 0x4) !== 0)
+                failedRename('renameatx_np');
         }
         finally {
             await handle.close();

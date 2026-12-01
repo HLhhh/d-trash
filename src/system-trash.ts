@@ -1,12 +1,12 @@
-import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdir, open } from 'node:fs/promises'
+import { constants, lstatSync, realpathSync, type BigIntStats } from 'node:fs'
+import { lstat, mkdir, open, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, win32 } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isCanonicalPath } from './fs-retry.js'
 
 /** Implementations must move on the same volume, never copy or erase the source.
- * recheck runs after preparation, immediately before the native mutation. */
+ * recheck runs after preparation, before final synchronous checks/mutation. */
 export interface SystemTrash {
   move(source: string, identity: BigIntStats, recheck: () => Promise<void>): Promise<void>
 }
@@ -16,6 +16,26 @@ export function requireSameDevice(source: Pick<BigIntStats, 'dev'>, destination:
 
 /** HRESULT is a signed 32-bit LONG, including when a test supplies uint32. */
 export const hresultSucceeded = (result: number): boolean => (result | 0) >= 0
+
+/** Narrow native-test seams; production always uses open and randomUUID. */
+export interface MacOSTrashOptions {
+  openDirectory?: (path: string, flags: number) => Promise<FileHandle>
+  randomUUID?: typeof randomUUID
+}
+
+function inspectMacDirectory(path: string): BigIntStats {
+  const identity = lstatSync(path, { bigint: true })
+  if (!identity.isDirectory() || identity.isSymbolicLink() || realpathSync(path) !== path) {
+    throw new Error('Unsafe system trash directory path')
+  }
+  return identity
+}
+
+function requireDirectoryIdentity(actual: BigIntStats, expected: BigIntStats): void {
+  if (!actual.isDirectory() || actual.dev !== expected.dev || actual.ino !== expected.ino) {
+    throw new Error('System trash identity changed')
+  }
+}
 
 /** Read-only seam. No implementation of this interface can authorize a move. */
 export interface WindowsTrashPreflight {
@@ -52,7 +72,8 @@ async function nativeWindowsPreflight(): Promise<WindowsTrashPreflight> {
 export class NativeSystemTrash implements SystemTrash {
   constructor(private readonly platform: NodeJS.Platform = process.platform,
     private readonly userHome: () => string = homedir,
-    private readonly windowsPreflight: () => Promise<WindowsTrashPreflight> = nativeWindowsPreflight) {}
+    private readonly windowsPreflight: () => Promise<WindowsTrashPreflight> = nativeWindowsPreflight,
+    private readonly macOS: MacOSTrashOptions = {}) {}
 
   async move(source: string, identity: BigIntStats, recheck: () => Promise<void>): Promise<void> {
     if (this.platform !== 'darwin' && this.platform !== 'win32') throw new Error(`System trash is unsupported on ${this.platform}`)
@@ -78,31 +99,49 @@ export class NativeSystemTrash implements SystemTrash {
     }
     const koffi = (await import('koffi')).default
     const home = this.userHome()
-    if (!await isCanonicalPath(home)) throw new Error('Unsafe user home')
+    const homeIdentity = inspectMacDirectory(home)
     const trash = join(home, '.Trash')
     await mkdir(trash, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error })
-    if (!await isCanonicalPath(trash)) throw new Error('Unsafe system trash directory')
-    const destination = await lstat(trash, { bigint: true })
-    if (!destination.isDirectory()) throw new Error('Unsafe system trash directory')
+    const destination = inspectMacDirectory(trash)
     requireSameDevice(identity, destination)
+    const name = `d-trash-${(this.macOS.randomUUID ?? randomUUID)()}`
+    const lib = koffi.load('/usr/lib/libSystem.B.dylib')
+    const failedRename = (api: string): never => {
+      const errno = koffi.errno()
+      throw Object.assign(new Error(`Move to system trash failed (${api} errno ${errno})`),
+        { code: errno === 18 ? 'EXDEV' : 'ETRASH' })
+    }
     // Pin the checked directory. A later parent rename/symlink replacement must
     // never redirect this operation into a different directory.
-    const handle = await open(trash, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+    let handle: FileHandle
+    try {
+      handle = await (this.macOS.openDirectory ?? open)(trash, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+    } catch (error) {
+      if (!['EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      const rename = lib.func('int renamex_np(const char *from, const char *to, unsigned int flags)')
+      const target = join(trash, name)
+      await recheck()
+      // Writable-but-unreadable Trash cannot be pinned with a directory fd.
+      // All final checks and the exclusive atomic rename are synchronous: no
+      // same-process await window. This is NOT dirfd protection or cross-process
+      // strong consistency; another process can still replace a checked parent.
+      requireDirectoryIdentity(inspectMacDirectory(home), homeIdentity)
+      const current = inspectMacDirectory(trash)
+      requireDirectoryIdentity(current, destination)
+      requireSameDevice(identity, current)
+      requireDirectoryIdentity(inspectMacDirectory(source), identity)
+      if (rename(source, target, 0x4) !== 0) failedRename('renamex_np')
+      return
+    }
     try {
       const held = await handle.stat({ bigint: true })
-      if (!held.isDirectory() || held.dev !== destination.dev || held.ino !== destination.ino) throw new Error('System trash identity changed')
+      requireDirectoryIdentity(held, destination)
       requireSameDevice(identity, held)
-      const name = `d-trash-${randomUUID()}`
-      const lib = koffi.load('/usr/lib/libSystem.B.dylib')
       const rename = lib.func('int renameatx_np(int fromfd, const char *from, int tofd, const char *to, unsigned int flags)')
       await recheck()
       // Darwin AT_FDCWD=-2; RENAME_EXCL=0x4 atomically rejects collisions.
       // The target is a basename relative to the held fd, never a path via .Trash.
-      if (rename(-2, source, handle.fd, name, 0x4) !== 0) {
-        const errno = koffi.errno()
-        throw Object.assign(new Error(`Move to system trash failed (renameatx_np errno ${errno})`),
-          { code: errno === 18 ? 'EXDEV' : 'ETRASH' })
-      }
+      if (rename(-2, source, handle.fd, name, 0x4) !== 0) failedRename('renameatx_np')
     } finally { await handle.close() }
   }
 }
