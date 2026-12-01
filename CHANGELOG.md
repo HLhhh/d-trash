@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+Windows native moves stay disabled until a proven recycle-only contract exists; macOS moves sessions to its Trash. Trash rows show a copyable session ID, and any row can be distilled into Markdown with an agent preset chosen per run.
+
 ### Fixed
 
 - Windows Move to system trash and Empty Trash now refuse native moves without changing session payloads, even when read-only bin preflight succeeds. The former Shell deletion path is removed: official `FOFX_RECYCLEONDELETE` documentation does not establish source preservation when recycling is unavailable. Path/volume/bin gates, correct ABI and retry receipts remain; seam regressions cover HRESULT success ranges, refusal, retries, batch failures and no removal notifications. Windows native refusal acceptance remains pending; no COM deletion is implemented.

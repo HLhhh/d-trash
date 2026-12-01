@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+Windows 原生移动在拿到可证明的「只回收」契约前保持禁用；macOS 则把会话移入废纸篓。回收站每行显示可复制的 sessionId，并可选择 agent preset 把会话提炼成 Markdown。
+
 ### Fixed
 
 - Windows「移入系统回收站 / 清空」现在安全拒绝原生移动，即使只读 bin 预检成功也不改变会话内容。移除旧 Shell 删除路径：官方 `FOFX_RECYCLEONDELETE` 文档不足以证明不可回收时保留源。路径/卷/bin 门禁、正确 ABI 与可重试凭据保留；seam 回归覆盖 HRESULT 成功范围、拒绝、重试、批量失败及不发移除通知。Windows 原生拒绝验收仍待执行；未实现 COM 删除。
