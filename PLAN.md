@@ -600,3 +600,40 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 - 5.2：intent 不再记录可预测的 target 目录（系统回收站会同名改名），改为记录「已开始移动」标记 + 源路径；崩溃恢复只判断源是否还在。
 - 5.3：agent 选择列表来自宿主可用的 agent preset；提炼只读源会话内容，不改回收站状态、不占源写租约；独立执行会话持有自己的正常租约。
 - 5.3：Markdown 文件名需可预期（如 `<日期>-<短id>-distill.md`），并在面板给出「打开文件」入口。
+
+## 第 5 期修订：提炼改为「收进回收站前可选一次上下文压缩」— 方案（2026-12-01，用户改定）
+
+### 用户的新要求（覆盖原 5.3）
+
+1. **回收站面板里不要「提炼」按钮**（原 5.3 的每行按钮 + agent 选择器取消）。
+2. **在「收进回收站」之前询问是否要提炼**：
+   - 选「是」→ 用 **DSH 自己的上下文压缩能力**（`ctx.compaction`，即 `CompactionEngine`）把本次会话压缩成「核心」，落成 Markdown；
+   - 选「不要」→ 正常放入回收站。
+3. 不再让用户每次挑 agent；不再把整段 transcript 塞进一次性 prompt（旧实现费 token 且质量差的根因）。
+
+### 已核实的官方能力
+
+- `ctx.compaction`（`@deepseek-ai/dsh-compaction` 的 `CompactionEngine`）是公开能力 seam，插件可调用：
+  `compactIfNeeded(agent, trigger, signal)` / `compactNow(agent, signal)` / `compactRegion(...)`。
+- `compactNow` 要求 `ManualCompactAgentContext`：`{ session, options:{provider?,model?}, runMaintenance(task) }`——即需要一个**空闲的 live agent**；`sessionController.resolveAgent(sessionId)` 可取得。
+- 压缩成功会在会话日志里写入 `compaction/summary` 并替换 surface 区间；本次需要把摘要**另外落一份 Markdown**（因为随后会话目录会被移入系统回收站）。
+
+### 新做法
+
+1. **入口**：`收进回收站`（菜单 + hover）→ 先弹确认框：
+   「收进回收站前是否先提炼本次会话的核心？」[提炼并收进] [直接收进] [取消]。
+2. **提炼路径**：
+   - `resolveAgent(sessionId)` 取得 agent（若会话未加载则先解析；失败即中止并提示，**不伪造成功**）；
+   - 调 `ctx.compaction.compactNow(agent, signal)`；
+   - 从压缩结果/会话的 `compaction/summary` 取摘要文本，写成 Markdown（复用 `Config.distillDir`，文件名 `<date>-<shortid>-distill.md`）；
+   - 成功后继续走既有 `trashSession`（归档 + marker）。
+3. **直接收进**：与现状完全一致。
+4. **失败语义**：压缩不可用/被拒/超时 → 明确报错并让用户选择「仍然直接收进」；**绝不**因提炼失败而静默放入回收站，也不伪造 Markdown。
+5. **移除**：面板每行的「提炼」按钮、agent 选择器、`listDistillAgents` 与旧的一次性 prompt/transcript 逻辑；`distillDir` 保留供新路径使用。
+6. **审计**：`distill/started|completed|failed` 保留，但改为新的「压缩式提炼」。
+
+### 明确不做什么
+
+- 不再给提炼 agent 传整段 transcript（旧实现已废弃：不可用 + 费 token）；
+- 不允许「没有可提炼内容」时编造内容——压缩若判断无可压缩区间就直接报告并让用户选择；
+- 不改原生压缩策略或模型选择逻辑；不做跨会话批量提炼。
