@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-01
+
+macOS can move sessions to Trash on systems where ~/.Trash is writable but not readable, and distillation was rebuilt: it is now offered before a session moves to Trash and uses DSH context compaction instead of a separate agent run.
+
 ### Fixed
 
 - macOS Move to system trash and Empty Trash now work when `.Trash` is writable but directory open is denied. The preferred dirfd move remains; permission/capability open failures use synchronous path/identity checks followed by atomic exclusive rename, without an await gap or copy/delete fallback. This fallback cannot prevent another process replacing the parent and does not provide dirfd-level protection. Synthetic-home regressions cover injected EPERM, complete payloads, replacement refusal, both exclusive-rename branches and retries; real Trash GUI acceptance remains pending.
