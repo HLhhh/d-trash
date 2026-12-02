@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
 export function validatePack(pack, manifest) {
-  assert.equal(pack.name, 'd-trash'); assert.equal(pack.version, '0.3.1')
-  assert.equal(manifest.version, '0.3.1'); assert.equal(manifest.license, 'MIT')
+  assert.equal(pack.name, manifest.name); assert.equal(pack.version, manifest.version)
+  assert.equal(manifest.license, 'MIT')
   const files = new Set(pack.files.map(file => file.path))
   for (const path of ['package.json', 'dist/index.js', 'dist/index.d.ts', 'dist/client.js', 'dist/types.js', 'dist/typert.host.js', 'dist/typert.remote-client.js',
     'dist/purge.js', 'dist/system-trash.js', 'dist/write-lease.js', 'dist/operation-log.js', 'dist/distill.js', 'dist/distill-host.js', 'dist/distill-transcript.js',
@@ -23,5 +23,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     { cwd: root, encoding: 'utf8', timeout: 60_000 })
   assert.equal(result.error, undefined); assert.equal(result.status, 0, result.stderr)
   const pack = JSON.parse(result.stdout)[0]
-  console.log(`PASS: pack ${validatePack(pack, JSON.parse(readFileSync(new URL('../package.json', import.meta.url))))} files; runtime resources and every concrete export present; version 0.3.1; local reports excluded`)
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
+  console.log(`PASS: pack ${validatePack(pack, manifest)} files; runtime resources and every concrete export present; version ${manifest.version}; local reports excluded`)
 }

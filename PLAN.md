@@ -4,7 +4,7 @@
 
 > **已交付**：第 0–4 期及评审修复、持久化操作日志（2026-11-22）；删除完成后的 Client 目录移除通知（2026-11-23，见末尾交付小节）。既有真机验收已通过：第 2 期入口和第 4 期两个会话的物理清理；详见本文验收记录。
 > 本次开源整理只改插件项目、运行隔离验证；没有安装/重载 bundle、修改核心/profile、启动 web server 或操作真实会话，不代表本轮完成真机复验。
-> 形态：DSH Host + Client bundle；包 `d-trash`，版本 `0.3.1`；插件 id / 服务 / Remote namespace / 面板 id 与 key 均为 `trash`。
+> 形态：DSH Host + Client bundle；包 `d-trash`，版本 `0.3.2`；插件 id / 服务 / Remote namespace / 面板 id 与 key 均为 `trash`。
 
 本文是唯一方案源。以下描述**当前累计实现**；各期标注职责来源，不要求最终代码保持当期的中间形态。历史逻辑删除方案已废弃（第 4 期升级为物理删除）；第 4 期的物理删除终态又已由第 5.2 期系统回收站方案废弃。
 
@@ -23,7 +23,7 @@
 | UI / i18n | 惰性 ModuleLoader 工厂，只从浏览器模块表取 React；locale JSON 为中英文案唯一源；样式用 `--dsw-alias-*` |
 | 删除清理面 | 本地会话目录、工作区成员记录、归档集合、marker；尝试清理投影缓存。搜索索引依赖已有同步收敛 |
 | 保留范围 | 附件、工作区文件、Git worktree、产物、远端/独立服务端日志、备份及其它插件的扫描快照均保留 |
-| 版本与发布 | `d-trash@0.3.1`，MIT，目标仓库 `HLhhh/d-trash`；不用期号充当版本；本轮只整理可公开仓库，不执行发布 |
+| 版本与发布 | `d-trash@0.3.2`，MIT，目标仓库 `HLhhh/d-trash`；不用期号充当版本；本轮只整理可公开仓库，不执行发布 |
 
 ## 第 0 期：框架、状态模型与架构 — 已交付
 
@@ -638,7 +638,7 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 
 ### 验收标准与结果
 
-97行矩阵：covered 94 / gap 3 / divergent 0；三项gap为Windows原生、真实模型端到端、真实GUI/系统废纸篓，保留人工步骤。39个临时副本受控变异必须先有绿色基线再触发断言红灯；不得计模块缺失/超时为成功。build、test、清除DSH_PROFILE_DIR的安装版discovery及使用/tmp cache的pack dry-run与分发清单断言通过，命令结果见TESTPLAN与本地CODEX_TESTPLAN。版本保持0.3.1，源码改动已重建dist。
+97行矩阵：covered 94 / gap 3 / divergent 0；三项gap为Windows原生、真实模型端到端、真实GUI/系统废纸篓，保留人工步骤。39个临时副本受控变异必须先有绿色基线再触发断言红灯；不得计模块缺失/超时为成功。build、test、清除DSH_PROFILE_DIR的安装版discovery及使用/tmp cache的pack dry-run与分发清单断言通过，命令结果见TESTPLAN与本地CODEX_TESTPLAN。版本保持0.3.2，源码改动已重建dist。
 
 ### 明确不做什么
 

@@ -1,6 +1,6 @@
 # 计划 → 实现 → 测试可追溯审计
 
-日期：2026-12-02；版本保持 0.3.1。唯一计划依据：[PLAN.md](./PLAN.md)，包含 0–4、日志/轮转/幽灵记录/排队/removed、5.1、5.2 与 EPERM 两级，以及末节第 5 期修订。相同承诺在各期重复出现时合并为一行；历史逻辑删除、staging→rm、永久删除及原 preset/task 提炼不作为当前功能，旧凭据恢复仍逐项审计。
+日期：2026-12-02；版本保持 0.3.2。唯一计划依据：[PLAN.md](./PLAN.md)，包含 0–4、日志/轮转/幽灵记录/排队/removed、5.1、5.2 与 EPERM 两级，以及末节第 5 期修订。相同承诺在各期重复出现时合并为一行；历史逻辑删除、staging→rm、永久删除及原 preset/task 提炼不作为当前功能，旧凭据恢复仍逐项审计。
 
 最终矩阵：**covered 94 / gap 3 / divergent 0**，共 97 行。covered 表示列出的断言在注明的实现/平台/seam范围有效，不表示整条GUI/跨平台端到端已验证。gap 保留为明确未验边界，不能拿SKIP、命令退出0或替身成功充数。39 项受控变异在副本中实测断言变红，见下表；不是全程序形式化证明。
 
@@ -15,7 +15,7 @@
 | A01 | 0.1：strict ESM、Host service class、6 Remote 与 trash namespace | `src/index.ts:59` | smoke: remoteMethods/descriptor 数量、位置参数→named wire；discovery: Gateway 真路由 | covered |
 | A02 | 0.1：domain trash/version 1，惰性共享打开、失败重试、卸载等待关闭 | `src/index.ts:454` | host: M2 三组打开/关闭；discovery: 真实 JSON backend 重开；M06 | covered |
 | A03 | 0.1：Typert 临时解引用不污染依赖，Client 内联无 external | `scripts/generate-typert.mjs:10` | generator: 依赖字节/目录/link 哈希不变、产物相同；build-client: imports 为空 | covered |
-| A04 | 0.1、开源整理：公开包/exports/资源齐全，MIT，0.3.1，内部 id 不变 | `package.json:3` | smoke 身份/version1；audit-pack 每个 export/必要文件与负向清单 | covered |
+| A04 | 0.1、开源整理：公开包/exports/资源齐全，MIT，0.3.2，内部 id 不变 | `package.json:3` | smoke 身份/version1；audit-pack 每个 export/必要文件与负向清单 | covered |
 | S01 | 0.3、1：普通 trash=marker∩archived；原生 archive 不写 marker | `src/index.ts:430` | host: archive-only 不入列表/native unarchive 后 marker 清除；M03 | covered |
 | S02 | 0.3、1：原生取消归档允许短暂 stale，读取循环持久对账 | `src/index.ts:441` | host: cleanup 期间第二次 unarchive、失败重试、首次离线 stale；M03 | covered |
 | S03 | 0.3、1：收进 archive(stopActivity)→写前归档检查→put→写后检查 | `src/index.ts:159` | review2fix B1 + audit marker-races：写前 puts=0；写后拒绝前已删 marker；M01/M02 | covered |
@@ -125,7 +125,7 @@
 | G07 | renderer只在整个mount卸载时清hooks，无法观测被删除行的生命周期 | client-panel新增行消失timer=0断言先红（1≠0）；修renderer使移除子树cleanup，保留lateUpdates累计；M29删除产品cleanup仍红 |
 | G08 | 保存成功+trash成功，不能证明后续trash拒绝仍留文件回执 | client-panel saved-but-not-trashed断言move错误/无marker/dialog和panel均留原路径；M33清result后红 |
 | G09 | Config仅默认空；locale仅各自等于JSON，没检查跨语言keys/参数 | audit config对4种非字符串拒绝；keys/placeholder集合一致；M30/M34 |
-| G10 | 只跑npm pack退出0，不断言分发文件可能是假绿 | audit-pack检查必要资源/每个export/MIT/0.3.1/排除本地报告；用实际inventory删index/client/locale或混入CODEX的负例必须拒绝；M35绕过validator后红 |
+| G10 | 只跑npm pack退出0，不断言分发文件可能是假绿 | audit-pack检查必要资源/每个export/MIT/0.3.2/排除本地报告；用实际inventory删index/client/locale或混入CODEX的负例必须拒绝；M35绕过validator后红 |
 
 另外，legacy-purge-seam 完全替代 SessionPurger，适合协议、队列与UI测试，不能证明真实安全移动。该边界由 phase4/system-trash 的真实文件系统、真实租约、临时home原生两级ABI补足；Windows preflight seam只证明策略分支。review3的源码正则只证明未绑定指定危险API，不证明Windows ABI正确或系统回收成功。client-harness仍不是真实React renderer，不证明桌面像素布局。
 

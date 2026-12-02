@@ -1,6 +1,6 @@
 {
   "name": "d-trash",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Session trash, restore, and moving local session logs to system trash for DeepSeek Harness",
   "type": "module",
   "main": "./dist/index.js",

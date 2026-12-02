@@ -66,15 +66,16 @@ await test('pack-assertions', async () => {
 })
 await test('documentation', async () => {
   const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
-  assert.match(read('PLAN.md'), /版本 `0\.3\.1`；插件 id/)
   assert.doesNotMatch(read('PLAN.md').split('## 第 0 期')[0], /清空物理删除本地会话日志，不可恢复/)
-  assert.match(read('docs/DETAIL.md'), /公开包身份为 `d-trash@0\.3\.1`/)
   const headings = path => read(path).split('\n').filter(line => /^##(?:#)? /.test(line))
   assert.deepEqual(headings('CHANGELOG.md'), headings('CHANGELOG_zh.md'))
   assert.match(read('README.md'), /\(\.\/README_zh\.md\)/)
   assert.match(read('README_zh.md'), /\(\.\/README\.md\)/)
   const manifest = JSON.parse(read('package.json')), lock = JSON.parse(read('package-lock.json'))
-  assert.equal(manifest.version, '0.3.1'); assert.equal(lock.version, '0.3.1'); assert.equal(lock.packages[''].version, '0.3.1')
+  const version = manifest.version
+  assert.match(read('PLAN.md'), new RegExp('版本 `' + version.replaceAll('.', '\\.') + '`；插件 id'))
+  assert.match(read('docs/DETAIL.md'), new RegExp('公开包身份为 `d-trash@' + version.replaceAll('.', '\\.') + '`'))
+  assert.equal(lock.version, version); assert.equal(lock.packages[''].version, version)
   assert.equal(manifest.license, 'MIT'); assert.match(read('LICENSE'), /MIT License/)
 })
 await test('distill-audit-privacy', async () => {
