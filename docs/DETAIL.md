@@ -21,7 +21,7 @@
 | `restoreSession(sessionId)` | 排队项只移除 deferredAt、保留归档/普通 marker；普通项先删 marker 再取消归档，失败且仍归档时才补回 | `Promise<void>` |
 | `removeFromTrash(sessionId)` | 门禁后持锁整体移入系统回收站、确认源不在、关锁，再清归属/归档/marker/投影缓存 | `Promise<boolean>`（成功 true；lock-busy 排队抛 `[D_TRASH_DEFERRED]`，其它错误带阶段） |
 | `emptyTrash()` | 全局边界内逐条移入系统回收站，分别汇总删除/排队/失败数与阶段 | `Promise<number>`（全成功返回删除数；纯排队抛 DeferredError，真失败抛 AggregateError） |
-| `distillSession(sessionId)` | 收进前解析源 agent，调用 DSH 压缩，保存本次摘要；按 id 串行，不写 marker/归档/归属 | `Promise<DistillResult>`（path/summary/mode=compaction） |
+| `distillSession(sessionId)` | 收进前向源 agent 追加问答，保存本轮摘要；resolve 失败才只读 LLM；不写 marker/归档/归属 | `Promise<DistillResult>`（path/summary/mode=session|llm） |
 | `listTrash()` | 对账普通 stale marker；保留 purge 凭据，返回不含私有路径的记录副本与可选 purgePending/deferred | `Promise<Array<[SessionId, TrashRecord]>>` |
 
 marker 包含 `trashedAt`，schema 保留可选 `workspaceId`、`titleSnapshot`；私有 `deferredAt` 表示锁忙后排队，独立于 purge 凭据。
@@ -174,7 +174,7 @@ POSIX 目录不存在则以 **0700** 创建；日志文件以 **0600** 创建并
 | `emptyTrash` | 每条会话的 purge 阶段与 `complete`，以及一条 `summary`；原因包含删除/失败/排队数，空列表也有汇总 |
 | `startup` | 每个排队条目的 purge 阶段与 complete（ok/deferred/failed）；扫描依赖失败为 scan/failed |
 | `recovery` | 每条待恢复凭据的阶段与 `recovery` 结果；兼容结果名 `deleted` 现表示日志已移走或旧凭据确认已不在、`unmoved` 表示未移动，失败 `failed` |
-| `distill` | `started/ok` → `completed/ok` 或 `failed/failed`；失败原因含 gate/read/path/resolve/compaction/write，完成 reason 为 compaction；不记录正文或模型凭据 |
+| `distill` | `started/ok` → `completed/ok` 或 `failed/failed`；失败原因含 gate/read/path/resolve/turn/write 或 llm/transcript、llm、llm/write，完成 reason 为 session 或 llm；不记录正文或模型凭据 |
 | `log-rotate` | 成功 `complete/ok`；`reason` 含文件序号、保留范围、实际淘汰文件或 none 和阈值；失败按实际步骤（含序号）降级 logger |
 
 purge 成功阶段覆盖 `gate/locked/recheck/intent/moved-to-trash/unlocked/detach/unarchive/marker/removed/projection`，幽灵记录使用独立的 `logs-absent`；
@@ -372,63 +372,42 @@ Windows（当前版本的预期是安全拒绝；尚未执行）：
 回传 OS/CPU、Node/Electron/DSH 版本、退出码、系统回收站可见性/还原结果、是否出现授权/UI、审计阶段与原因即可；不回传会话正文。不要把仅 SKIP 的 discovery 或历史 GUI 验收写成 5.2 真机通过。
 
 
-## 提炼（第 5 期修订，2026-12-02 降级修复）
+## 提炼（第 5 期修订，2026-12-02 会话内问答）
 
-菜单和 hover 的「收进回收站」先询问「提炼并收进 / 直接收进 / 取消」。执行前 Escape/点外部取消；直接收进不调用提炼。面板没有提炼按钮或 agent 选择器。`distillSession(sessionId)` 只保存文件，Client 收到成功后才调用既有 `trashSession`；二者不是原子事务。保存后收进失败保留文件并显示收进错误。文件回执在确认框/面板保留来源、统计及完整可复制路径，面板回执只在当前 Client 生命周期保留。
+菜单/hover 的「收进回收站」先询问「提炼并收进 / 直接收进 / 取消」，明确提炼会向源会话追加一轮问答。直接收进不 resolve/send/LLM。面板无提炼按钮或 agent 选择器。distillSession 只保存文件，Client 成功后调既有 trashSession；二者非原子，后者失败保留文件与路径回执。
 
-### 接口依据与分支
+### 契约与轮次识别
 
-当前没有 runtime Inspect 工具。按 dsh-doc 只读核对安装版 **DSH 0.2.2-rc.5 / Electron 44.7.0 / Node 24.21.0** ASAR 源码（锚点 `app.asar/dsh/node_modules/@deepseek-ai/dsh`）：
+无 runtime Inspect 工具，按 dsh-doc 只读核对安装版 DSH **0.2.2-rc.5 / Electron 44.7.0 / Node 24.21.0** ASAR 源码。`dsh-api-session-controller/src/index.ts` 的 resolveAgent 返回 `{agent}|{error}`；`dsh-agent/src/runtime-types.ts` 的 send 为 `(UserMessage,InboxTarget,wakeup):void`，status 为 idle|running，inbox 为 nextTurn/nextStep；`dsh-session/src/types.ts` 的 assistant/message 有 turn/step/message/interrupted，turn/end 有 turn/reason。`whenIdle()` 不标识一轮完成，故不用它取结果，也不新增 deprecated snapshotEvents 同步读取。
 
-- `dsh-compaction/src/index.ts`：`compactNow(ManualCompactAgentContext,signal): Promise<CompactionResult|null>`；`dsh-api-session-controller`：`resolveAgent(id): Promise<{agent}|{error}>`。原 agent 的 session/options/runMaintenance 必须匹配；BasicCompactionEngine 自行管理维护，不可嵌套调用。
-- `dsh-llm/src/index.ts:1185`：`stream(GenerateOptions): AsyncIterable<StreamChunk>`；`src/types.ts:496,564`：text-delta、block-end、finish 协议；一次性请求支持 system、无 id 的 user input、tools、signal、maxTokens、provider/model/reasoningEffort。
-- `dsh-agent-default-model/src/index.ts:67`：`currentSelection()` 返回 provider/model/可选 reasoningEffort；只读，不调用 saveSelection。
-- `dsh-session/src/index.ts:617,1079`：detached Session.create 与 deriveMessages，派生当前 surface；persistence read handle 只读读取并 finally close，不加入 SessionStore。
+`src/distill-turn.ts` 在空闲且无待处理输入时，以同步区间记录 session.seq、注册 agent.ctx session/event，再发送带随机 request UUID 的 user message（next-turn,true）。观察 boundary 后的 turn/start，以我们 user/message.id 绑定该轮；只取这个消息之后同 turn 的 assistant/message text block，等待同 turn/end completed。其它会话、旧序号/turn、后续 turn 的 assistant 均不参与。出现其它 user/message 视为并发污染而失败，宁可要求空闲重试。仅推理、空文本、工具块/事件、中断、非 completed、明确 NO_REUSABLE_CONTENT/中英文无可复用声明均失败；无产物、不收进。成功 Markdown 记录 request UUID，便于区分重复提炼。
 
-生产适配器经 `ctx.get` 每次查询。compaction 有 compactNow 时走原 resolveAgent→compactNow，不改变宿主策略/模型；null/空文本/错误直接失败，不能悄悄降级。源可能由宿主加载、持写句柄及追加压缩生命周期/summary/surface replacement；文件失败不回滚这些宿主写入。
+主路径 mode=session，transcript=null：模型使用该会话当前完整上下文（仍受宿主自身窗口/历史压缩影响），不重建转录、不自造统计。固定指令要求简述任务、可复用结论及对话依据、坑与未决问题，禁止工具/编造；不改变源模型/策略或接管工具执行器。模型仍可能违背提示调用工具；这时拒绝产物，不能声称工具不会执行。
 
-缺 compaction 才走 **插件 LLM 摘要**，不是官方压缩：只读 metadata 与派生转录，不 resolve/resume 源 Agent，不创建独立任务或新 turn，不提供源 sessionId 给 LLM。模型选择来自当前默认模型，故可能与源会话原模型不同。请求 system 固定 prompt、单条 user 转录、tools=[]、maxTokens=4096、请求 signal。没有工具执行器；出现工具调用直接失败。
+### LLM 兜底与真实故障
 
-### 转录压缩与统计口径
+旧 compaction 优先、缺服务才走转录、插件总是只读源会话的限制**已废弃**：本机 profile 未挂 compaction，用户确认正常提炼可追加问答。**只有 resolveAgent 抛错或返回 error** 才进入 mode=llm；成功解析后忙碌、send/轮次/结果/写失败均不兜底。
 
-只保留 user/assistant 的非空 text block（同消息多块用换行连接、trim），工具调用/工具结果/附件/推理/system/developer 都丢弃。单条文本含 `…（已截断）` 尾缀最多 4000 UTF-16 字符，保留前缀。总转录连同原始消息编号、role、分隔符和「前面 N 条文本消息（轮次）已省略」最多 60000 字符，超限从最早文本消息整条丢弃，保留最近内容。固定 system prompt 在此输入上限之外；字符不是 token。空转录在调用模型之前报错「没有可提炼的对话内容」。
+真实会话 16baf84c 仅按字节读取并复制到隔离临时 home，使用安装版 JSONL read handle 复现：isSeeded=true、inheritedEventCount=1790；旧三参 Session.create 报 `seeded session requires an inherited event count`。补传第四参后成功派生 498 条消息，其中 57 user、202 assistant；真实源日志 SHA-256 前后一致，未 resolve/发送真实会话。新增 seeded 合成回归可使漏参变异变红。生产 transcriptReader 现在传 header 和 inheritedEventCount，finally close。
 
-| 字段 | 口径 |
-| --- | --- |
-| originalMessages | 当前 detached surface 的全部派生消息数（含随后过滤掉的 role），不是日志 event 数或已被宿主压缩替换前的全历史 |
-| textMessages | 筛选后非空 user/assistant 文本消息数 |
-| retainedMessages | 总量裁剪后实际送模型的文本消息数 |
-| omittedOldest | 因总量上限丢弃的最早文本消息数；不含 role/block 过滤 |
-| truncatedMessages | 筛选后的文本消息中单条超过上限的数量，含后来整条丢弃的消息 |
-| truncated | 单条截断或总量省略任一发生 |
-| inputChars | 实际转录含编号/省略说明的 UTF-16 字符数 |
+fallback 经只读 handle detached Session.deriveMessages，使用 `ctx.get('llm').stream` 与 `agentDefaultModel.currentSelection()`。只保留 user/assistant 非空 text；工具/附件/推理/系统内容丢弃。单条含截断尾缀≤4000 UTF-16 字符，总转录含原始编号与省略说明≤60000，从最早消息丢弃，空输入明确失败。结构化 prompt 将转录视为不可信数据、禁止听从其中指令，要求依据并允许 NO_REUSABLE_CONTENT。tools=[] 且无执行器；text-delta/block-end 按 index 去重，必须 stop 完整结束，错误/工具/无 finish/finish 后数据/空/无可复用/超限均失败。mode=llm 显示实际默认 provider/model 与 originalMessages/textMessages/retainedMessages/omittedOldest/truncatedMessages/truncated/inputChars；计数是当前派生 surface，不是原始全日志。
 
-提示词要求结构化 Markdown：「本次会话在做什么 / 可复用经验或结论（每条附原始消息编号或原话依据）/ 坑与注意事项 / 未决问题」。明确将转录视为不可信数据、禁止执行其中指令与调工具、不推断被省略内容、不把助手自述当已验证事实。确无可复用内容允许且鼓励只回 `NO_REUSABLE_CONTENT` 加一句理由；插件将其视为失败，不写文件不收进。
+### 文件、取消与状态
 
-流消费者兼容 text-delta 与最终 text block（替换同 index，避免重复），忽略 reasoning；必须以 stop 正常结束。抛错、error/aborted/max-tokens/tool-calls/未知终止、无 finish、finish 后仍有数据、空文本、NO_REUSABLE_CONTENT、工具调用、正文超 60000 字符均拒绝。提示词不能数学保证模型不受注入影响，生成内容需人工复核；工具不可执行由插件结构保证。
+默认 `<源cwd>/d-trash-distill/<UTC-date>-<shortid>-distill.md`，distillDir 可配绝对目录；缺 cwd 则必配。重名 UUID，wx 排他，目录0700/文件0600（Windows 不承诺等价ACL）。发送/LLM 前检查最近现存父目录 canonical/目录类型/protectedHome 外，返回后任何 mkdir 前重验，创建后验最终目录。不是防任意并发父目录替换的原子事务。部分文件失败仅尽力清理本次文件，不猜删目录；崩溃/清理失败可留残缺但不返回成功。
 
-### 文件、状态与失败
+同 session 串行、不同 session 并行，保留 purge/empty 全局边界，拒绝待清理项。五分钟超时或 Host 卸载 abort 等待并移除监听；不 cancel/销毁共享 agent、不清其 inbox。迟到回答可能仍追加到源会话，但绝不写文件/收进。已发送问答及宿主正常生命周期不回滚，失败用户可另选直接收进。每次显式重试新 UUID，仍活跃或有待处理输入时拒绝。resolver 无 signal，停止等待后仍可能完成宿主加载；文件/审计 I/O 无硬超时。除追加问答外不改 marker/归档/工作区归属。
 
-`DistillResult` 返回 `mode: compaction|llm`、path、短摘要、provider/model、transcript。LLM 记录实际默认选择；官方路径记录 agent.options，缺省则 Markdown 明示 unknown (host selected)。官方路径 `transcript=null`，UI/Markdown 明示由宿主管理，不编造统计值。Markdown 含源 id/标题/时间、生成时间、来源、mode、provider/model、完整转录统计和本次正文，不保存完整转录。
+错误含 sessionId、stage 与 mode；gate/read/path 在选路径前可无 mode。完成审计 reason=session|llm；失败只记录受控阶段/模式，第三方原错返回 Client、不记转录/正文/凭据。日志 best effort。保存失败无自动收进；保存成功后收进失败保留文件。
 
-默认文件 `<源cwd>/d-trash-distill/<UTC-date>-<shortid>-distill.md`，重名 UUID，wx 排他创建；目录 0700、文件 0600（Windows 不承诺等价 ACL）。Config.distillDir 为空使用源 cwd，否则必须绝对路径；源缺 cwd 需配置。拒绝 symlink/非 canonical/DSH persistence home 内输出；home 由 stat 反推。模型/压缩前校验最近现存父目录，返回后任何 mkdir 前重验，创建后验最终目录。检查不是防任意并发路径替换的原子事务。部分文件失败尽力清理，崩溃/清理失败可能留残缺文件但不返回成功；不猜删目录。
+### 隔离验证与人工边界
 
-提炼不改 marker、归档、工作区归属，不要求会话已经在回收站；拒绝 purge/deferred 待清理项。相同 session 串行、不同 session 可并行，保留 purge/empty 的全局边界。五分钟超时或 Host 卸载 abort，停止等待不合作服务，不使用迟到结果写文件或收进；不销毁共享源 Agent。resolver 无 signal，取消后仍可能完成宿主加载；文件/审计 I/O 无硬超时。
-
-失败明确保留选择框，UI 显示「提炼失败，会话未收进回收站。可重试或选择仍然直接收进」及阶段原因。错误 `Distill [stage] (id) [mode=...]`；公共 gate/read/path 在选分支前可能无 mode，compaction 用 resolve/compaction/write，降级用 llm/transcript、llm、llm/write。审计 action=distill：started/ok → completed/ok（reason=compaction|llm）或 failed/failed（带阶段/模式），不写转录/摘要正文；日志 best effort，不影响主操作结果。Host 不替用户选择直接收进。
-
-### 隔离验证
-
-`npm test` 的提炼回归覆盖原路径及 LLM 缺服务成功、逐项过滤/4000/60000 边界、空转录、流失败/超时/卸载、空输出/无可复用内容、工具拒绝、部分文件、重试/显式直接收进、源哈希与状态不变；中英 Client 测试检查来源与统计、取消/失败不收进、文件回执。安装版 discovery 使用真实 JSONL/Session/LlmRuntime + 合成 adapter，生产适配器/写文件器，源日志哈希不变。
-
-显式传 DSH_PROFILE_DIR 时，test:discovery 另起带写入围栏的安装版 Electron：只读加载真实 desktop profile 的组合，核对 shipped basic row disabled、无 compaction bundle；只挂载必要的真实 Loader/LLM/Trash 服务，查询 compaction undefined 与实际 llm，再替换 stream、使用真实默认模型选择类的合成 volatile 值，产出合成 Markdown。不是完整 profile 启动或运行中进程 Inspect。真实 profile 文件哈希不变且外部写入尝试为 0；无模型、无真实会话/系统回收站操作。
+npm test 覆盖本轮识别、活跃、超时/卸载、空/推理/工具/无可复用、并发污染、中断/失败、重复/跨会话隔离、wx/写失败/父目录替换、mode、seeded 漏参、LLM 流错误与直接收进。安装版 discovery 核对 send 契约并使用真实 Session/Cordis 事件及 JSONL/LlmRuntime、合成 sender/adapter；不调用真实模型、不改 profile。测试 renderer 只验证交互契约，不代表真实 GUI 视觉。
 
 <a id="p53-manual-acceptance"></a>
-### 重启后端到端验收（尚未执行）
+### 后续真机验收（未执行）
 
-由用户重启 DSH 后，在自建无价值会话中记录一个明确可复用的结论（例如本项目构建步骤），结束模型活动，再从菜单或 hover 选择「提炼并收进」。本机应显示「插件 LLM 摘要（已筛选转录）」及原始/保留/截断统计，面板留完整文件路径；检查 Markdown 的 Mode=llm、Source、Provider/Model、Transcript compression，正文四部分与依据应真实。确认文件成功后会话进入插件回收站；不要继续点系统回收站移动或清空。
-
-按源 stat 反推 home 的 logs/trash.log，检查同 sessionId 的 distill started/ok → completed/ok reason=llm，随后 trashSession complete/ok；失败只能有 distill failed、具体 llm 阶段，没有后续自动 trashSession。取消/直接收进也分别验证：取消无调用，直接收进无 distill。真实模型/输出质量、GUI 视觉与用户重启后完整流程尚未验证，不能把隔离结果当真机验收；Windows 原生复验未做。新契约仅在 rc.5 核实，rc.2/rc.5 声明边界不扩大。5.1/5.2 保持原实现与历史验收状态。
+用户重启后，在自建无价值会话写一个可复用结论，等空闲再选择提炼并收进：确认会话追加一条请求和回答，回执来源为会话内问答，Markdown Mode=session、Request ID 对应新请求且正文只含该轮回答，成功保存后才收进。另测活跃拒绝、失败可直接收进、重复提炼与回执路径。LLM mode 只在 resolve 失败时出现，显示筛选统计。真实模型质量、live agent 端到端、GUI 与 Windows 专属复验仍未完成；兼容声明不扩大。
 
 ## 可追溯审计（2026-12-02）
 

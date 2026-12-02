@@ -30,7 +30,7 @@ const cases = [
   ['M20', 'operation-log', 'export const KEEP = 3;', 'export const KEEP = 2;', 'operation-log'],
   ['M21', 'operation-log', "catch (error) {\n            this.degrade(record, error);\n        }", 'catch (error) { throw error; }', 'operation-log'],
   ['M22', 'distill-host', 'await handle.close();', '', 'audit', 'metadata-lifecycle', 1],
-  ['M23', 'distill', "block.type === 'text'", 'true', 'distill'],
+  ['M23', 'distill-turn', "block.type === 'text'", 'true', 'distill'],
   ['M24', 'distill', "await unlink(file).catch(() => { });", '', 'distill'],
   ['M25', 'distill', "open(file, 'wx', 0o600)", "open(file, 'w', 0o600)", 'distill'],
   ['M26', 'client-store', 'if (this.isCurrent(ticket))', 'if (true)', 'smoke'],
@@ -46,6 +46,9 @@ const cases = [
   ['M37', 'detail', '公开包身份为 `d-trash@0.3.2`', '公开包身份为 `d-trash@0.2.0`', 'audit', 'documentation'],
   ['M38', 'changelog-zh', '### Fixed', '### 修复', 'audit', 'documentation'],
   ['M39', 'index', "`Distill [${failure.stage}] (${sessionId})${failure.mode ? ` [mode=${failure.mode}]` : ''}: request failed; details returned to caller`", 'failure', 'audit', 'distill-audit-privacy'],
+  ['M40', 'distill-host', 'handle.header, handle.inheritedEventCount', 'handle.header', 'distill'],
+  ['M41', 'distill-turn', 'event.seq < boundary', 'false', 'distill'],
+  ['M42', 'distill-turn', "data.turn === turn && event.type === 'assistant/message'", "event.type === 'assistant/message'", 'distill'],
   ['M30', 'index', "Schema.string().default('')", "Schema.any().default('')", 'audit', 'config'],
 ]
 assert.ok(process.env.TRASH_PACK_INVENTORY, 'First capture npm pack --dry-run --json into TRASH_PACK_INVENTORY')
@@ -55,7 +58,7 @@ try {
   for (const file of ['src', 'dist', 'scripts', 'locale', 'docs', 'package.json', 'package-lock.json', 'tsconfig.json', 'PLAN.md', 'TESTPLAN.md', 'AGENTS.md', 'README.md', 'README_zh.md', 'CHANGELOG.md', 'CHANGELOG_zh.md', 'LICENSE']) cpSync(join(root, file), join(temporary, file), { recursive: true })
   symlinkSync(join(root, 'node_modules'), join(temporary, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
   // Restore all dist bytes before each mutant; source/checkout never changes.
-  const snapshots = new Map(['index','purge','system-trash','operation-log','distill-host','distill','client-store','client-copy','client','audit-pack','plan','detail','changelog-zh'].map(name => [name, readFileSync(target(name), 'utf8')]))
+  const snapshots = new Map(['index','purge','system-trash','operation-log','distill-host','distill','distill-turn','client-store','client-copy','client','audit-pack','plan','detail','changelog-zh'].map(name => [name, readFileSync(target(name), 'utf8')]))
   if (!process.env.TRASH_MUTANT) {
     const baseline = spawnSync(process.execPath, ['scripts/smoke.mjs'], { cwd: temporary, encoding: 'utf8', timeout: 60000,
       env: process.env, maxBuffer: 4 * 1024 * 1024 })

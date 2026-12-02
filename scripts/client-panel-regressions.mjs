@@ -120,7 +120,7 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
           start.props.onClick(); start.props.onClick()
           assert.ok(text(action.render()).includes(t('distillRunning')))
           await tick(); tree = action.render()
-          assert.equal(callsOf('distillSession').length, initialDistills + 1, 'duplicate clicks cannot start a second compaction')
+          assert.equal(callsOf('distillSession').length, initialDistills + 1, 'duplicate clicks cannot start a second distillation')
           if (choice.startsWith('failure')) {
             assertAlert(tree, /injected failure/); assert.equal(records.has(id), false); assert.equal(archived.has(id), false)
             panelFailures.distillSession = false
@@ -134,7 +134,7 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
             const input = find(receipts.render(), x => x.type === 'input' && x.props.value === `/synthetic/${id}-distill.md`)
             assert.ok(input, 'the file receipt survives successful move and row unmount')
             assert.equal(input.props.readOnly, true)
-            assert.ok(text(receipts.render()).includes(t(choice === 'llm-success' ? 'distillModeLlm' : 'distillModeCompaction')))
+            assert.ok(text(receipts.render()).includes(t(choice === 'llm-success' ? 'distillModeLlm' : 'distillModeSession')))
             if (choice === 'llm-success') {
               assert.ok(text(receipts.render()).includes('20')); assert.ok(text(receipts.render()).includes('12'))
               assert.ok(text(receipts.render()).includes(t('distillYes')))
@@ -153,7 +153,7 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     }
   }
   setLanguage('en')
-  // Hold compaction responses independently: no move before this run succeeds.
+  // Hold distillation responses independently: no move before this run succeeds.
   const realDistill = hostRemote.distillSession
   const held = new Map()
   hostRemote.distillSession = id => new Promise(resolve => held.set(id, resolve))
@@ -165,9 +165,9 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
       button(action.render(), copy.en.distillAndTrash).props.onClick()
     }
     assert.equal(records.has('overlap-one'), false); assert.equal(records.has('overlap-two'), false)
-    held.get('overlap-two')({ ok: true, value: { path: '/synthetic/two-core.md', summary: 'Two', mode: 'compaction' } }); await tick()
+    held.get('overlap-two')({ ok: true, value: { path: '/synthetic/two-core.md', summary: 'Two', mode: 'session' } }); await tick()
     assert.equal(records.has('overlap-one'), false); assert.equal(records.has('overlap-two'), true)
-    held.get('overlap-one')({ ok: true, value: { path: '/synthetic/one-core.md', summary: 'One', mode: 'compaction' } }); await tick()
+    held.get('overlap-one')({ ok: true, value: { path: '/synthetic/one-core.md', summary: 'One', mode: 'session' } }); await tick()
     assert.equal(records.has('overlap-one'), true)
     one.unmount(); two.unmount()
     const receipts = setup(); receipts.render(); await tick()
@@ -180,7 +180,7 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     find(gone.render(), x => x.type === 'button').props.onClick()
     button(gone.render(), copy.en.distillAndTrash).props.onClick()
     gone.unmount()
-    held.get('unmounted-distill')({ ok: true, value: { path: '/synthetic/unmounted-core.md', summary: 'Saved', mode: 'compaction' } }); await tick()
+    held.get('unmounted-distill')({ ok: true, value: { path: '/synthetic/unmounted-core.md', summary: 'Saved', mode: 'session' } }); await tick()
     assert.equal(records.has('unmounted-distill'), false); assert.equal(gone.lateUpdates, 0)
   } finally { hostRemote.distillSession = realDistill }
   // A saved artifact is still reviewable when the following archive/marker write fails.

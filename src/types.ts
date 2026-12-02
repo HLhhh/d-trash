@@ -29,10 +29,10 @@ export interface TrashRecord {
 export interface DistillResult {
   path: string
   summary: string
-  mode: 'compaction' | 'llm'
+  mode: 'session' | 'llm'
   provider?: string
   model?: string
-  /** null: official compaction owns its input; plugin did not filter a transcript. */
+  /** null: the source Agent uses its own context; no plugin transcript. */
   transcript: TranscriptStats | null
 }
 

@@ -1,3 +1,5 @@
+> 2026-12-02 会话内问答修订：提炼当前以 PLAN「收进前向源会话提问」为准，以下原压缩分支及36组计数是历史审计快照，已废弃的 compaction 契约不再代表当前实现。新增回归见 scripts/distill-regressions.mjs：mode=session 的本轮 seq/UUID/turn 归属、活跃/待处理输入、超时/卸载、空/推理/工具/无可复用、重复/并发、写失败、父目录替换、直接收进；mode=llm 仅 resolve 失败，并有 seeded inheritedEventCount 漏参红灯对照。安装版 evidence 改核实 send/事件协议；真实模型/live agent/GUI gap 仍未关闭。M23 转到 distill-turn 文本过滤，M40/M41/M42 分别验证继承计数/发送前序号/同轮过滤，M22/M24/M25/M31/M32/M39 保留对应行为。
+
 # 计划 → 实现 → 测试可追溯审计
 
 日期：2026-12-02；版本保持 0.3.2。唯一计划依据：[PLAN.md](./PLAN.md)，包含 0–4、日志/轮转/幽灵记录/排队/removed、5.1、5.2 与 EPERM 两级，以及末节第 5 期修订。相同承诺在各期重复出现时合并为一行；历史逻辑删除、staging→rm、永久删除及原 preset/task 提炼不作为当前功能，旧凭据恢复仍逐项审计。
@@ -107,7 +109,7 @@
 | L06 | 4日志：阶段按实际动作，锁失败不报locked/unlocked；projection/removed仅warning | `src/index.ts:276` | operation-log成功stage精确数组、9失败点、deferred日志精确序列；M07-M10 | covered |
 | F01 | 全期文档：当前PLAN/DETAIL版本与移动协议、6Remote、source-only凭据一致 | `PLAN.md:7` | 本轮修正文档偏差D-01/D-02；audit-pack version与资源断言；历史章节标废弃不改历史验收 | covered |
 | F02 | 全期文档：双语CHANGELOG章节顺序对应，README互链、license与包一致 | `CHANGELOG_zh.md:10` | 双语headers结构检查；pack license=MIT；README双向链接；历史中文标题统一Fixed/Added/Changed | covered |
-| GAP-M | 5修订：真实live controller+compactNow/LLM模型端到端与摘要质量 | `scripts/distill-evidence.cjs:6` | 真实JSONL/引擎busy/no-range及LLM adapter可自动；未调用真实模型。人工步骤M | gap |
+| GAP-M | 5修订：真实live controller+send/LLM模型端到端与摘要质量 | `scripts/distill-evidence.cjs:6` | 真实JSONL/Session事件与合成sender/LLM adapter可自动；未调用真实模型。人工步骤M | gap |
 | GAP-G | 5.1、5.2、5修订：真实桌面窄面板/焦点/回执、真实系统回收站UI/手动还原 | `scripts/client-harness.cjs:3` | hooks替身和临时home原生ABI能断言行为，但非真实React/GUI/真实.Trash。人工步骤G | gap |
 
 ## 已关闭的 gap 与假绿

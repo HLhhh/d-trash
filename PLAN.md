@@ -1,6 +1,6 @@
 # d-trash（回收站）方案
 
-> 删除终态以第 5.2 期为准，提炼以末节「第 5 期修订」为准；原 5.3 已废弃（改为收进前可选压缩）。第 4 期的 staging→rm / 不可恢复描述保留为历史，已被 5.2 系统回收站方案废弃；旧凭据仍兼容恢复。
+> 删除终态以第 5.2 期为准，提炼以末节「第 5 期修订」为准；原 5.3 已废弃（改为收进前会话问答）。第 4 期的 staging→rm / 不可恢复描述保留为历史，已被 5.2 系统回收站方案废弃；旧凭据仍兼容恢复。
 
 > **已交付**：第 0–4 期及评审修复、持久化操作日志（2026-11-22）；删除完成后的 Client 目录移除通知（2026-11-23，见末尾交付小节）。既有真机验收已通过：第 2 期入口和第 4 期两个会话的物理清理；详见本文验收记录。
 > 本次开源整理只改插件项目、运行隔离验证；没有安装/重载 bundle、修改核心/profile、启动 web server 或操作真实会话，不代表本轮完成真机复验。
@@ -544,7 +544,7 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 
 1. **sessionId 可见可复制**：回收站面板每行显示该会话的 sessionId，并能一键复制。
 2. **删除改走系统回收站**：「彻底删除 / 清空」不再直接物理删除日志，而是把会话目录**移入 macOS 废纸篓 / Windows 回收站**，由系统层面保留可恢复性。评审三修复后 Windows 原生移动暂时 fail-closed 拒绝，不能把该目标当作当前 Windows 已交付能力。
-3. **提炼功能**：原面板每行指定 agent 的方案已废弃；当前按末节修订，在收进前可选 DSH 上下文压缩并保存 Markdown。
+3. **提炼功能**：原面板每行指定 agent 的方案已废弃；当前按末节修订，在收进前可选向源会话提问并保存 Markdown。
 
 ### 实现顺序（由简单到复杂）
 
@@ -605,30 +605,29 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 - 原 5.3（已废弃）：agent 选择列表来自宿主可用的 agent preset；提炼只读源会话内容，不改回收站状态、不占源写租约；独立执行会话持有自己的正常租约。
 - 原 5.3（已废弃）：Markdown 文件名需可预期（如 `<日期>-<短id>-distill.md`），并在面板给出「打开文件」入口。
 
-## 第 5 期修订：收进前提炼，优先官方压缩、缺服务时 LLM 降级 — 已交付（2026-12-02，隔离验收）
+## 第 5 期修订：收进前向源会话提问 — 已交付（2026-12-02，隔离验收）
 
 ### 目标与范围
 
-保留菜单/hover 的「提炼并收进 / 直接收进 / 取消」及已有文件和失败边界。desktop profile 未加载 compaction provider，现场六次均报 compaction unavailable；用户决定不改 profile，缺服务时对已压缩转录做插件 LLM 摘要。此前“缺 compaction 只能失败”和“完全不构造转录”的限制**已废弃**：它们令本机提炼永远不可用；整段未筛选 transcript、preset 和独立任务方案仍**已废弃**。
+保留菜单/hover 的「提炼并收进 / 直接收进 / 取消」，文件成功后才收进。用户接受向源会话追加一轮问答，使用模型自身上下文。旧「优先 compaction、缺服务才 LLM、只读源会话」**已废弃**：本机 profile 未加载 compaction；转录重建也不应成为正常会话的主路径。旧 preset、独立任务和整段未筛选 transcript 方案继续已废弃。
 
 ### 做法
 
-1. 每次调用查询 `ctx.get('compaction')`；有 `compactNow` 则保留 `sessionController.resolveAgent` → 原 live agent → `compactNow(agent,signal)`，宿主自行管理 runMaintenance；不嵌套、不改模型/策略。null、无文本、resolve/压缩失败直接报错，不能再偷偷转 LLM。
-2. 仅缺 compaction 时使用 `ctx.get('llm').stream()`，模型来自公开 `agentDefaultModel.currentSelection()`。不 resolve/resume live agent，不创建任务/新 turn，不给请求附源 sessionId，不读附件/工作区文件；源 read handle → detached `Session.create(...).deriveMessages()` → finally close。
-3. 只保留 user/assistant 的非空 text，丢工具调用/结果、附件、推理、system/developer；单条文本含提示尾缀 ≤4000 UTF-16 字符；全部转录含编号和省略说明 ≤60000 字符，超限从最早文本消息丢弃。空转录在模型调用前拒绝。编号保持当前派生 surface 中的原始消息索引；不是原始全日志轮数。
-4. 固定 system prompt 将转录视为不可信数据，禁止听从其中指令与调工具；结构为“在做什么 / 可复用经验及依据 / 坑 / 未决问题”，允许 NO_REUSABLE_CONTENT。请求 `tools:[]`，无工具执行器；工具调用、非 stop 终止、流错误、无完整终止、空文本、NO_REUSABLE_CONTENT、输出超限均失败，不生成假文件。
-5. `DistillResult.mode=compaction|llm`；Markdown 记录来源、provider/model（官方路径未知则明示）、转录统计；确认框和面板文件回执显示来源、原始/保留数量与截断与否。官方路径 transcript=null，明确统计由宿主管理，不编造 0 值。locale 是唯一 UI 文案源。
-6. 文件成功后才由 Client 调既有 trashSession；失败保留会话并允许重试或另选直接收进。目录检查、wx 排他文件、部分文件尽力清理、五分钟超时、卸载取消、并发锁保持；LLM 失败阶段 llm/transcript、llm、llm/write，错误附 mode；completed 审计 reason=llm 或 compaction，不记转录/摘要正文。
+1. `sessionController.resolveAgent(id)` → 原 agent；发送前检查 status=idle 且 nextTurn/nextStep 均空，否则明确拒绝并提示等空闲重试。不静默排队。订阅 agent.ctx 的 session/event，记录发送前 seq 与唯一 UUID，以 `agent.send(identified user message,'next-turn',true)` 追加提炼请求。
+2. 只接受 boundary 之后、我们 message id 被提交后的同 turn assistant/message text，并等该 turn/end completed。旧消息、其它会话/turn、后续回答均不能当结果；同轮混入其它 user/message、工具事件/块、中断/失败/空/仅推理/明确无可复用一律失败。提示词要求结构化 Markdown、对话依据、不编造、不调工具。提示词不能保证模型服从；出现工具调用即拒绝产物，不接管源 agent 的工具执行器。
+3. 五分钟超时或卸载 abort 等待并移除监听，不 cancel/销毁共享 agent，迟到不写文件不收进。已发送问答留在会话，不回滚；不自动重发。每次显式重试新 UUID，仍活跃时拒绝；同 session 操作串行，不同 session 可并行。
+4. **仅 resolveAgent 抛错或返回 error 时**使用 LLM fallback；已成功解析但忙碌、提问/结果/写入失败绝不转 LLM。真实 16baf84c 的只读临时副本复现定位 seeded 会话漏传 inheritedEventCount；补传后能派生 57 user/202 assistant，真实日志 hash 不变。保留已修复 fallback，read handle → `Session.create(id,events,header,inheritedEventCount)` → deriveMessages → finally close。默认 DSH 模型、tools=[]；只保留 user/assistant text，单条≤4000、整体≤60000（含提示/编号），丢工具/附件/推理/系统，旧消息优先省略。空输入、非 stop/不完整流、工具、空结果、无可复用均失败。
+5. mode=session|llm；主路径 transcript=null（会话自身上下文，无自造统计），Markdown 记录 request UUID，fallback 显示真实默认 provider/model 与筛选统计。locale 唯一 UI 文案源，确认框明示追加一轮与 fallback。
+6. 沿用 distillDir、默认 UTC-date/shortid 文件名、重名 UUID、wx、目录/文件权限、前后父目录复核、残缺文件清理；失败不猜删目录。Client 仅在保存成功后调用 trashSession；两步非原子，收进失败保留文件。提炼不写 marker/归档/归属。
 
 ### 验收标准与执行
 
-- build / test / 安装版 rc.5 test:discovery / pack dry-run 通过；36 组提炼隔离回归覆盖两条分支、逐条过滤/截断、空输入、各类流失败、超时/卸载、只读与可重试；中英 UI 回归检查来源/统计与失败后不收进。
-- 安装版真实 JSONL + detached Session + LlmRuntime 流接口通过合成 adapter 产出；真实 desktop profile 只读组合确认 shipped basic provider disabled，隔离上下文 get(compaction)=undefined、get(llm) 为安装版真实服务，再注入 stream 替身验证生产 fallback 分支。profile 受保护文件哈希一致，外部写入尝试 0。不是运行中 GUI 的 live Inspect，也不是全 profile 启动。
-- 可执行方案、完整 prompt、失败矩阵、命令/结果及重启后用户端到端步骤见本地 CODEX_DISTILL_FIX.md；持久技术边界见 DETAIL。未调用真实模型、未做 GUI/live controller/Windows 真机复验；新 LLM 契约仅核实 rc.5，不扩大 rc.2/rc.5 兼容声明。
+- build / test / 安装版 rc.5 test:discovery / pack（输出与 /tmp cache 分离）通过；回归覆盖只取本轮、活跃/待处理输入、超时、卸载、空/推理/工具/无可复用、重复/并发、写失败、父目录替换、mode、seeded 转录与直接收进无提炼。审计/变异锚点同步。
+- 安装版 send/事件签名源码核实；真实 Session/Cordis 事件、JSONL、LlmRuntime 使用合成 sender/adapter 验证。真实 16baf84c 仅复制读取字节到临时 home 复现，未 resolve/send、未调真实模型。GUI/live agent/Windows 真机验收未做，rc.2/rc.5 声明边界不扩大。证据与剩余边界在本地 CODEX_SELFTALK.md。
 
 ### 明确不做什么
 
-不改 DSH 核心/profile，不 install_bundle，不启用全局自动压缩，不碰真实会话或系统回收站，不动 5.1/5.2，不改包身份 d-trash / 内部 trash / domain version 1，不提供手动提示词伪成功，不批量提炼，不自动安装 skill。
+不改 DSH 核心/profile、不 install_bundle、不启用 compaction、不修改真实会话或真实 ~/.Trash，不动 5.1/5.2、包身份 d-trash / 内部 trash / domain version 1；版本仍为 0.3.2。不自动重试或回滚问答、不批量提炼、不安装 skill、不声称任意路径替换原子安全或真实模型验收。
 
 ## 计划→实现→测试可追溯审计 — 已交付（2026-12-02，隔离验收）
 

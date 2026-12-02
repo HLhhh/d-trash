@@ -2,6 +2,7 @@ import { mkdir, lstat, open, realpath, unlink } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { compressTranscript } from './distill-transcript.js';
+import { distillTurn, validateSummary } from './distill-turn.js';
 export class DistillError extends Error {
     stage;
     mode;
@@ -57,21 +58,19 @@ async function validateOutputParent(directory, protectedHome, requireExisting = 
     if (protectedHome && (within(protectedHome, directory) || within(protectedHome, parent)))
         throw new Error('Output must be outside the DSH persistence home');
 }
-/** Compaction + artifact lifecycle. No marker/Workspace write APIs. */
+/** In-session question + artifact lifecycle. No marker/Workspace write APIs. */
 export class SessionDistiller {
     read;
     resolveAgent;
-    compaction;
     directory;
     timeoutMs;
     writeArtifact;
     llm;
     readTranscript;
     stop = new AbortController();
-    constructor(read, resolveAgent, compaction, directory = '', timeoutMs = 300_000, writeArtifact = (handle, content, signal) => handle.writeFile(content, { encoding: 'utf8', signal }), llm, readTranscript) {
+    constructor(read, resolveAgent, directory = '', timeoutMs = 300_000, writeArtifact = (handle, content, signal) => handle.writeFile(content, { encoding: 'utf8', signal }), llm, readTranscript) {
         this.read = read;
         this.resolveAgent = resolveAgent;
-        this.compaction = compaction;
         this.directory = directory;
         this.timeoutMs = timeoutMs;
         this.writeArtifact = writeArtifact;
@@ -102,54 +101,52 @@ export class SessionDistiller {
                 throw new Error('distillDir must be an absolute path');
             const directory = resolve(this.directory || join(source.cwd, 'd-trash-distill'));
             await validateOutputParent(directory, source.protectedHome);
-            mode = this.compaction.available?.() === false ? 'llm' : 'compaction';
-            let body, provider, model;
+            stage = 'resolve';
+            let found;
+            try {
+                found = await abortable(Promise.resolve().then(() => this.resolveAgent(id)), signal);
+                signal.throwIfAborted();
+                if ('error' in found)
+                    throw found.error;
+            }
+            catch (error) {
+                signal.throwIfAborted();
+                if (!this.llm || !this.readTranscript)
+                    throw error;
+                mode = 'llm';
+            }
+            let body, provider, model, requestId;
             let transcript = null;
             if (mode === 'llm') {
                 stage = 'llm/transcript';
-                if (!this.readTranscript)
-                    throw new Error('Transcript reader is unavailable');
                 const compressed = compressTranscript(await abortable(this.readTranscript(id, signal), signal));
                 transcript = compressed.stats;
                 signal.throwIfAborted();
                 stage = 'llm';
-                if (!this.llm)
-                    throw new Error('DSH llm is unavailable');
                 const summary = await abortable(this.llm.summarize(compressed.text, signal), signal);
                 signal.throwIfAborted();
                 body = summary.body.trim();
                 provider = summary.provider;
                 model = summary.model;
-                if (!body)
-                    throw new Error('LLM produced no text summary');
-                if (/\bNO_REUSABLE_CONTENT\b/.test(body))
-                    throw new Error('NO_REUSABLE_CONTENT: 没有可复用内容 / No reusable content');
+                validateSummary(body);
             }
             else {
-                stage = 'resolve';
-                const found = await abortable(this.resolveAgent(id), signal);
-                signal.throwIfAborted();
-                if ('error' in found)
-                    throw found.error;
-                const agent = found.agent;
-                if (!agent || agent.session?.id !== id || !agent.options || typeof agent.runMaintenance !== 'function') {
-                    throw new Error('Session controller did not resolve a ManualCompactAgentContext for this session');
+                mode = 'session';
+                const agent = found && 'agent' in found ? found.agent : undefined;
+                if (!agent || agent.session?.id !== id || !agent.options || !agent.ctx || !agent.inbox || typeof agent.send !== 'function') {
+                    throw new Error('Session controller did not resolve an Agent for this session');
                 }
-                stage = 'compaction';
-                // compactNow owns runMaintenance; nesting it would reject the idle task.
-                const result = await abortable(this.compaction.compactNow(agent, signal), signal);
+                stage = 'turn';
+                const result = await distillTurn(agent, signal);
                 signal.throwIfAborted();
-                if (!result)
-                    throw new Error('Compaction produced no useful summary');
-                body = result.summary.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n').trim();
-                if (!body)
-                    throw new Error('Compaction produced no text summary');
+                body = result.body;
+                requestId = result.requestId;
                 provider = agent.options.provider;
                 model = agent.options.model;
             }
             stage = mode === 'llm' ? 'llm/write' : 'write';
             signal.throwIfAborted();
-            // Compaction may wait minutes: do not reuse its earlier path check.
+            // The answer may take minutes: do not reuse the earlier path check.
             await validateOutputParent(directory, source.protectedHome);
             signal.throwIfAborted();
             await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -171,7 +168,7 @@ export class SessionDistiller {
             }
             try {
                 signal.throwIfAborted();
-                await this.writeArtifact(handle, `# Session distillation\n\n- Session ID: ${JSON.stringify(id)}\n- Title: ${JSON.stringify(source.title)}\n- Session time: ${new Date(source.createdAt).toISOString()}\n- Generated at: ${now}\n- Mode: ${mode}\n- Source: ${mode === 'compaction' ? 'DSH compactNow' : 'Plugin LLM fallback (filtered transcript)'}\n- Provider: ${JSON.stringify(provider ?? 'unknown (host selected)')}\n- Model: ${JSON.stringify(model ?? 'unknown (host selected)')}\n- Transcript compression: ${transcript ? JSON.stringify(transcript) : 'not applicable (owned by DSH compaction)'}\n- Distillation type: session core\n\n${body}\n`, signal);
+                await this.writeArtifact(handle, `# Session distillation\n\n- Session ID: ${JSON.stringify(id)}\n- Title: ${JSON.stringify(source.title)}\n- Session time: ${new Date(source.createdAt).toISOString()}\n- Generated at: ${now}\n- Mode: ${mode}\n- Source: ${mode === 'session' ? 'Source session question and answer' : 'Plugin LLM fallback (filtered transcript)'}\n- Provider: ${JSON.stringify(provider ?? 'unknown (host selected)')}\n- Model: ${JSON.stringify(model ?? 'unknown (host selected)')}\n- Transcript compression: ${transcript ? JSON.stringify(transcript) : 'not applicable (source session context)'}\n- Request ID: ${requestId ?? 'not applicable (llm)'}\n- Distillation type: session core\n\n${body}\n`, signal);
                 signal.throwIfAborted();
                 await handle.close();
                 signal.throwIfAborted();

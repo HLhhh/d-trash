@@ -189,7 +189,7 @@ async function main() {
   assert.equal(ctx.get('compaction'), undefined)
   const realLlm = ctx.get('llm')
   assert.equal(typeof realLlm.stream, 'function')
-  const { compactionServices, llmService } = await import('../dist/distill-host.js')
+  const { llmService } = await import('../dist/distill-host.js')
   const { SessionDistiller } = await import('../dist/distill.js')
   const { AgentDefaultModelConfig } = installed('@deepseek-ai/dsh-agent-default-model')
   // Real selection implementation with synthetic volatile config: no real
@@ -207,7 +207,7 @@ async function main() {
     })()
   }
   const distiller = new SessionDistiller(async id => ({ id, title: 'synthetic', createdAt: 1, cwd: temporary }),
-    () => { assert.fail('Missing compaction must not resolve an Agent') }, compactionServices(ctx).compaction,
+    async () => ({ error: Error('synthetic resolve failure') }),
     '', 300000, undefined, llmService(ctx), async () => [{ role: 'user', content: [{ type: 'text', text: 'Synthetic profile check; preserve source data.' }] }])
   try {
     const result = await distiller.run('synthetic-profile-fallback')

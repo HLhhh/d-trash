@@ -9,7 +9,7 @@ let d_trash_trash_distillSession_result$schema$value
 const d_trash_trash_distillSession_result$schema = () => (d_trash_trash_distillSession_result$schema$value ??= z.object({
   'path': z.string(),
   'summary': z.string(),
-  'mode': z.union([z.literal("compaction"), z.literal("llm")]),
+  'mode': z.union([z.literal("session"), z.literal("llm")]),
   'provider': z.union([z.undefined(), z.string()]).optional(),
   'model': z.union([z.undefined(), z.string()]).optional(),
   'transcript': z.union([z.literal(null), z.object({
@@ -20,7 +20,7 @@ const d_trash_trash_distillSession_result$schema = () => (d_trash_trash_distillS
   'truncatedMessages': z.number(),
   'truncated': z.boolean(),
   'inputChars': z.number(),
-})]).describe('null: official compaction owns its input; plugin did not filter a transcript.'),
+})]).describe('null: the source Agent uses its own context; no plugin transcript.'),
 }))
 let d_trash_trash_emptyTrash_result$schema$value
 const d_trash_trash_emptyTrash_result$schema = () => (d_trash_trash_emptyTrash_result$schema$value ??= z.number())
@@ -81,7 +81,7 @@ const $remote = createTypertRemoteInfo({
         mode: 'strict',
         typeSymbol: 'd-trash/types#DistillResult',
         create: d_trash_trash_distillSession_result$schema,
-        jsonSchema: {"type":"object","properties":{"path":{"type":"string"},"summary":{"type":"string"},"mode":{"type":"string","enum":["compaction","llm"]},"provider":{"type":"string"},"model":{"type":"string"},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}],"description":"null: official compaction owns its input; plugin did not filter a transcript."}},"required":["path","summary","mode","transcript"],"additionalProperties":true},
+        jsonSchema: {"type":"object","properties":{"path":{"type":"string"},"summary":{"type":"string"},"mode":{"type":"string","enum":["session","llm"]},"provider":{"type":"string"},"model":{"type":"string"},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}],"description":"null: the source Agent uses its own context; no plugin transcript."}},"required":["path","summary","mode","transcript"],"additionalProperties":true},
       },
       sourceLocation: {"file":"packages/trash/src/index.ts","line":252,"column":9},
     },
@@ -273,7 +273,7 @@ export const TYPERT = {
         "types": [
           {
             "name": "DistillResult",
-            "declaration": "export interface DistillResult {\n    path: string;\n    summary: string;\n    mode: 'compaction' | 'llm';\n    provider?: string;\n    model?: string;\n    transcript: TranscriptStats | null;\n}"
+            "declaration": "export interface DistillResult {\n    path: string;\n    summary: string;\n    mode: 'session' | 'llm';\n    provider?: string;\n    model?: string;\n    transcript: TranscriptStats | null;\n}"
           },
           {
             "name": "SessionId",

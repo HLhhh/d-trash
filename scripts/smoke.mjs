@@ -167,9 +167,9 @@ class TestRemote extends Service {
         return clientRemote.trash.trashSession(id)
       }, async distillSession(id) {
         panelCalls.push(['distillSession', id])
-        if (panelFailures.distillSession) return { ok: false, error: { message: 'Distill [compaction]: injected failure' } }
+        if (panelFailures.distillSession) return { ok: false, error: { message: 'Distill [turn]: injected failure' } }
         return { ok: true, value: { path: `/synthetic/${id}-distill.md`, summary: 'Saved summary',
-          mode: id.endsWith('llm-success') ? 'llm' : 'compaction',
+          mode: id.endsWith('llm-success') ? 'llm' : 'session',
           transcript: id.endsWith('llm-success') ? { originalMessages: 20, retainedMessages: 12, truncated: true } : null } }
       }, ...Object.fromEntries(['listTrash', 'restoreSession', 'removeFromTrash', 'emptyTrash'].map(method => [method, async (...args) => {
         panelCalls.push([method, ...args])

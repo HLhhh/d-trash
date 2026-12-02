@@ -176,7 +176,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
 
       function DistillReceipt({ result, t }: { result: DistillResult; t: Translate }): Element {
         const stats = result.transcript
-        return h('span', null, t(result.mode === 'llm' ? 'distillModeLlm' : 'distillModeCompaction'),
+        return h('span', null, t(result.mode === 'llm' ? 'distillModeLlm' : 'distillModeSession'),
           stats ? ` · ${t('distillStats', { original: String(stats.originalMessages), retained: String(stats.retainedMessages),
             truncated: t(stats.truncated ? 'distillYes' : 'distillNo') })}` : ` · ${t('distillStatsHost')}`)
       }

@@ -38,7 +38,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { z } from 'zod';
 import Schema from '@deepseek-ai/schemastery';
 import { SessionDistiller, DistillError } from './distill.js';
-import { sessionReader, compactionServices, llmService, transcriptReader } from './distill-host.js';
+import { sessionReader, sessionServices, llmService, transcriptReader } from './distill-host.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SessionPurger, PurgeError } from './purge.js';
 import { TrashErrorCode, DeferredError } from './types.js';
@@ -112,14 +112,14 @@ let TrashService = (() => {
                 return persistence.stat(id);
             }, (id, stage) => this.report(id, stage, 'ok'));
             this.operationLog = new OperationLog(id => this.logHome(id), line => this.ctx.logger.info(line));
-            const services = compactionServices(ctx);
+            const services = sessionServices(ctx);
             const persistence = () => {
                 const persistence = this.ctx.get('sessionPersistence');
                 if (!persistence)
                     throw new Error('TrashService requires sessionPersistence');
                 return persistence;
             };
-            this.distiller = new SessionDistiller(dependencies.reader ?? sessionReader(persistence, id => this.purger.home(id)), dependencies.resolveAgent ?? services.resolveAgent, dependencies.compaction ?? services.compaction, config.distillDir, dependencies.timeoutMs, dependencies.writeArtifact, dependencies.llm ?? llmService(ctx), dependencies.transcript ?? transcriptReader(persistence));
+            this.distiller = new SessionDistiller(dependencies.reader ?? sessionReader(persistence, id => this.purger.home(id)), dependencies.resolveAgent ?? services.resolveAgent, config.distillDir, dependencies.timeoutMs, dependencies.writeArtifact, dependencies.llm ?? llmService(ctx), dependencies.transcript ?? transcriptReader(persistence));
             ctx.effect(() => async () => {
                 this.stopped = true;
                 this.distiller.dispose();

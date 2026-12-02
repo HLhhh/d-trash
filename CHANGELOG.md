@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Distill before moving now adds a question and answer in the source session and saves only that identified turn after completion; active sessions, late/invalid answers and file failures never trigger a move. Only agent-resolution failure uses the LLM fallback, whose seeded-transcript inherited-count bug was diagnosed on a read-only copy of 16baf84c and fixed. Source modes, failure feedback, documentation and isolated regressions are updated; no profile or real-session writes, real-model/GUI acceptance pending, version remains 0.3.2.
+
 ## [0.3.2] - 2026-12-02
 
 Distillation gains a bounded LLM fallback when no compaction provider is loaded, and a plan-to-code-to-assertion audit closes ten assertion gaps, fixes a real audit-log privacy leak and adds mutation checks. The three remaining gaps are Windows-native, real-model end-to-end and GUI acceptance.

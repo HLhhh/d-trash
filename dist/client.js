@@ -51,18 +51,18 @@
       clipboardUnavailable: "Clipboard access is unavailable in this context.",
       copyErrorUnknown: "Clipboard write failed without an error message.",
       copyManually: "Full ID selected below. Press Cmd/Ctrl+C to copy.",
-      distillConfirm: "Distill the core of this session first?",
+      distillConfirm: "Distill first? This adds a question and answer to the session; an unavailable agent uses a filtered LLM transcript instead.",
       distillAndTrash: "Distill and move to trash",
       trashDirect: "Move directly",
       distillTrashAnyway: "Still move directly",
       distillRunning: "Distilling and saving Markdown\u2026",
-      distillFailed: "Distillation failed. The session was not moved to trash. Retry or choose to move directly: {reason}",
+      distillFailed: "Distillation failed. The session was not moved to trash. An already sent distillation turn may remain or continue; the plugin does not cancel the conversation. Retry or choose to move directly: {reason}",
       distillFileHint: "Saved Markdown path",
       distillSaved: "Saved Markdown files",
       distillModeLlm: "Source: plugin LLM summary (filtered transcript)",
-      distillModeCompaction: "Source: DSH context compaction",
+      distillModeSession: "Source: question and answer in this session (one added turn)",
       distillStats: "Messages: {original} original / {retained} retained \xB7 Truncated: {truncated}",
-      distillStatsHost: "Transcript statistics: managed by DSH compaction",
+      distillStatsHost: "Uses the session context; no transcript statistics",
       distillYes: "yes",
       distillNo: "no"
     }
@@ -110,18 +110,18 @@
       clipboardUnavailable: "\u5F53\u524D\u73AF\u5883\u65E0\u6CD5\u8BBF\u95EE\u526A\u8D34\u677F\u3002",
       copyErrorUnknown: "\u526A\u8D34\u677F\u5199\u5165\u5931\u8D25\uFF0C\u672A\u63D0\u4F9B\u9519\u8BEF\u4FE1\u606F\u3002",
       copyManually: "\u4E0B\u65B9\u5DF2\u9009\u4E2D\u5B8C\u6574 ID\uFF0C\u8BF7\u6309 Cmd/Ctrl+C \u590D\u5236\u3002",
-      distillConfirm: "\u662F\u5426\u5148\u63D0\u70BC\u672C\u6B21\u4F1A\u8BDD\u7684\u6838\u5FC3\uFF1F",
+      distillConfirm: "\u662F\u5426\u5148\u63D0\u70BC\uFF1F\u8FD9\u4F1A\u5411\u4F1A\u8BDD\u8FFD\u52A0\u4E00\u8F6E\u95EE\u7B54\uFF1B\u65E0\u6CD5\u53D6\u5F97 agent \u65F6\u6539\u7528\u5DF2\u7B5B\u9009\u8F6C\u5F55\u7684 LLM \u6458\u8981\u3002",
       distillAndTrash: "\u63D0\u70BC\u5E76\u6536\u8FDB",
       trashDirect: "\u76F4\u63A5\u6536\u8FDB",
       distillTrashAnyway: "\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB",
       distillRunning: "\u6B63\u5728\u63D0\u70BC\u5E76\u4FDD\u5B58 Markdown\u2026",
-      distillFailed: "\u63D0\u70BC\u5931\u8D25\uFF0C\u4F1A\u8BDD\u672A\u6536\u8FDB\u56DE\u6536\u7AD9\u3002\u53EF\u91CD\u8BD5\u6216\u9009\u62E9\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB\uFF1A{reason}",
+      distillFailed: "\u63D0\u70BC\u5931\u8D25\uFF0C\u4F1A\u8BDD\u672A\u6536\u8FDB\u56DE\u6536\u7AD9\u3002\u5DF2\u53D1\u9001\u7684\u63D0\u70BC\u95EE\u7B54\u53EF\u80FD\u4FDD\u7559\u6216\u7EE7\u7EED\uFF0C\u63D2\u4EF6\u4E0D\u4F1A\u53D6\u6D88\u4F1A\u8BDD\u3002\u53EF\u91CD\u8BD5\u6216\u9009\u62E9\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB\uFF1A{reason}",
       distillFileHint: "\u5DF2\u4FDD\u5B58\u7684 Markdown \u8DEF\u5F84",
       distillSaved: "\u5DF2\u4FDD\u5B58\u7684 Markdown \u6587\u4EF6",
       distillModeLlm: "\u6765\u6E90\uFF1A\u63D2\u4EF6 LLM \u6458\u8981\uFF08\u5DF2\u7B5B\u9009\u8F6C\u5F55\uFF09",
-      distillModeCompaction: "\u6765\u6E90\uFF1ADSH \u4E0A\u4E0B\u6587\u538B\u7F29",
+      distillModeSession: "\u6765\u6E90\uFF1A\u4F1A\u8BDD\u5185\u95EE\u7B54\uFF08\u8FFD\u52A0\u4E00\u8F6E\uFF09",
       distillStats: "\u6D88\u606F\uFF1A\u539F\u59CB {original} / \u4FDD\u7559 {retained} \xB7 \u622A\u65AD\uFF1A{truncated}",
-      distillStatsHost: "\u8F6C\u5F55\u7EDF\u8BA1\uFF1A\u7531 DSH \u538B\u7F29\u7BA1\u7406",
+      distillStatsHost: "\u4F7F\u7528\u4F1A\u8BDD\u81EA\u8EAB\u4E0A\u4E0B\u6587\uFF1B\u65E0\u8F6C\u5F55\u7EDF\u8BA1",
       distillYes: "\u662F",
       distillNo: "\u5426"
     }
@@ -374,7 +374,7 @@
           return h(
             "span",
             null,
-            t(result.mode === "llm" ? "distillModeLlm" : "distillModeCompaction"),
+            t(result.mode === "llm" ? "distillModeLlm" : "distillModeSession"),
             stats ? ` \xB7 ${t("distillStats", {
               original: String(stats.originalMessages),
               retained: String(stats.retainedMessages),
@@ -20969,7 +20969,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
   var d_trash_trash_distillSession_result$schema = () => d_trash_trash_distillSession_result$schema$value ??= external_exports.object({
     "path": external_exports.string(),
     "summary": external_exports.string(),
-    "mode": external_exports.union([external_exports.literal("compaction"), external_exports.literal("llm")]),
+    "mode": external_exports.union([external_exports.literal("session"), external_exports.literal("llm")]),
     "provider": external_exports.union([external_exports.undefined(), external_exports.string()]).optional(),
     "model": external_exports.union([external_exports.undefined(), external_exports.string()]).optional(),
     "transcript": external_exports.union([external_exports.literal(null), external_exports.object({
@@ -20980,7 +20980,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
       "truncatedMessages": external_exports.number(),
       "truncated": external_exports.boolean(),
       "inputChars": external_exports.number()
-    })]).describe("null: official compaction owns its input; plugin did not filter a transcript.")
+    })]).describe("null: the source Agent uses its own context; no plugin transcript.")
   });
   var d_trash_trash_emptyTrash_result$schema$value;
   var d_trash_trash_emptyTrash_result$schema = () => d_trash_trash_emptyTrash_result$schema$value ??= external_exports.number();
@@ -21040,7 +21040,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           mode: "strict",
           typeSymbol: "d-trash/types#DistillResult",
           create: d_trash_trash_distillSession_result$schema,
-          jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "enum": ["compaction", "llm"] }, "provider": { "type": "string" }, "model": { "type": "string" }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }], "description": "null: official compaction owns its input; plugin did not filter a transcript." } }, "required": ["path", "summary", "mode", "transcript"], "additionalProperties": true }
+          jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "enum": ["session", "llm"] }, "provider": { "type": "string" }, "model": { "type": "string" }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }], "description": "null: the source Agent uses its own context; no plugin transcript." } }, "required": ["path", "summary", "mode", "transcript"], "additionalProperties": true }
         },
         sourceLocation: { "file": "packages/trash/src/index.ts", "line": 252, "column": 9 }
       },

@@ -44,7 +44,7 @@ export declare const copy: {
         distillFileHint: string;
         distillSaved: string;
         distillModeLlm: string;
-        distillModeCompaction: string;
+        distillModeSession: string;
         distillStats: string;
         distillStatsHost: string;
         distillYes: string;
@@ -94,7 +94,7 @@ export declare const copy: {
         distillFileHint: string;
         distillSaved: string;
         distillModeLlm: string;
-        distillModeCompaction: string;
+        distillModeSession: string;
         distillStats: string;
         distillStatsHost: string;
         distillYes: string;

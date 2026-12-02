@@ -1,3 +1,4 @@
+import { syntheticAgent } from './distill-agent.mjs'
 // Traceability regressions. Native operations only use phase4-fixture temporary homes.
 import assert from 'node:assert/strict'
 import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
@@ -85,12 +86,11 @@ await test('distill-audit-privacy', async () => {
     const secret = 'SYNTHETIC_MODEL_CREDENTIAL_AND_TRANSCRIPT'
     const error = Error(secret)
     f.trash.distiller.read = async id => ({ id, title: 'Synthetic', createdAt: 1, cwd: f.home })
-    f.trash.distiller.resolveAgent = async id => ({ agent: { session: { id }, options: {}, runMaintenance() {} } })
-    f.trash.distiller.compaction = { async compactNow() { throw error } }
-    await assert.rejects(f.trash.distillSession('a'), failure => failure.stage === 'compaction' && failure.cause === error)
+    f.trash.distiller.resolveAgent = async id => ({ agent: { ...syntheticAgent(id), send() { throw error } } })
+    await assert.rejects(f.trash.distillSession('a'), failure => failure.stage === 'turn' && failure.cause === error)
     const audit = readFileSync(join(f.home, 'logs', 'trash.log'), 'utf8')
     assert.doesNotMatch(audit, new RegExp(secret), 'untrusted provider errors must not serialize transcript/credentials into audit')
-    assert.match(audit, /Distill \[compaction\]/)
+    assert.match(audit, /Distill \[turn\]/)
     assert.ok(f.medium.has('a')); assert.ok(f.archived.has('a')); assert.ok(f.members.has('a'))
   } finally { await f.dispose() }
 })
@@ -191,23 +191,22 @@ await test('late-resolve', async () => {
   const entered = new Promise(resolve => { resolveStarted = resolve })
   const waiting = new Promise(resolve => { finish = resolve })
   const out = join(f.home, 'export-outside-persistence')
-  let compactions = 0, deadline
+  let sends = 0, deadline
   const distiller = new SessionDistiller(async id => ({ id, title: id, createdAt: 1, cwd: out }),
-    () => { resolveStarted(); return waiting }, { async compactNow() { compactions++; return { summary: [{ type: 'text', text: 'late' }] } } })
+    () => { resolveStarted(); return waiting })
   try {
     const job = distiller.run('a'); const rejected = assert.rejects(Promise.race([job, new Promise(resolve => { deadline = setTimeout(() => resolve('still pending'), 500) })]), /unloading/)
     await entered; distiller.dispose(); await rejected
-    finish({ agent: { session: { id: 'a' }, options: {}, runMaintenance() { assert.fail('no maintenance after cancellation') } } })
+    finish({ agent: { ...syntheticAgent('a'), send() { sends++; assert.fail('no send after cancellation') } } })
     await new Promise(resolve => setImmediate(resolve))
-    assert.equal(compactions, 0); await assert.rejects(lstat(out), { code: 'ENOENT' })
+    assert.equal(sends, 0); await assert.rejects(lstat(out), { code: 'ENOENT' })
   } finally { clearTimeout(deadline); distiller.dispose(); finish?.({ error: Error('cancelled') }); await f.dispose() }
 })
 await test('artifact-close', async () => {
   const f = await fixture()
   const cwd = join(f.home, 'synthetic-work')
   const distiller = new SessionDistiller(async id => ({ id, title: id, createdAt: 1, cwd }),
-    async id => ({ agent: { session: { id }, options: {}, runMaintenance() {} } }),
-    { async compactNow() { return { summary: [{ type: 'text', text: 'actual run text' }] } } }, '', undefined,
+    async id => ({ agent: syntheticAgent(id) }), '', undefined,
     async (handle, content) => {
       await handle.writeFile(content)
       const close = handle.close.bind(handle); let first = true

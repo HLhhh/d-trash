@@ -1,22 +1,14 @@
 import { Session } from '@deepseek-ai/dsh-session';
 import { abortable } from './distill.js';
 import { DISTILL_PROMPT } from './distill-transcript.js';
-export function compactionServices(ctx) {
+export function sessionServices(ctx) {
     const runtime = ctx;
-    return {
-        resolveAgent: id => {
+    return { resolveAgent: id => {
             const controller = runtime.get('sessionController');
             if (!controller)
                 throw new Error('DSH sessionController is unavailable');
             return controller.resolveAgent(id);
-        },
-        compaction: { available: () => typeof runtime.get('compaction')?.compactNow === 'function', compactNow(agent, signal) {
-                const engine = runtime.get('compaction');
-                if (!engine)
-                    throw new Error('DSH context compaction is unavailable');
-                return engine.compactNow(agent, signal);
-            } },
-    };
+        } };
 }
 /** One auxiliary call, without an Agent, session id, tool executor, or source write. */
 export function llmService(ctx) {
@@ -77,7 +69,7 @@ export function transcriptReader(persistence) {
         try {
             const { events } = await handle.read(undefined, undefined, { signal });
             signal.throwIfAborted();
-            return Session.create(id, events, handle.header).deriveMessages();
+            return Session.create(id, events, handle.header, handle.inheritedEventCount).deriveMessages();
         }
         finally {
             await handle.close();

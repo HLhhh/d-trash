@@ -5,9 +5,9 @@ import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
 import Schema from '@deepseek-ai/schemastery'
-import { SessionDistiller, DistillError, type DistillReader, type DistillCompaction, type DistillLlm, type ResolveAgent, type ArtifactWriter } from './distill.js'
+import { SessionDistiller, DistillError, type DistillReader, type DistillLlm, type ResolveAgent, type ArtifactWriter } from './distill.js'
 import type { TranscriptReader } from './distill-transcript.js'
-import { sessionReader, compactionServices, llmService, transcriptReader } from './distill-host.js'
+import { sessionReader, sessionServices, llmService, transcriptReader } from './distill-host.js'
 import type { DistillResult } from './types.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type {} from '@deepseek-ai/dsh-session-persistence'
@@ -53,7 +53,7 @@ export interface Config { distillDir: string }
 export const Config: Schema<Config> = Schema.object({
   distillDir: Schema.string().default(''),
 })
-export interface DistillDependencies { reader?: DistillReader; resolveAgent?: ResolveAgent; compaction?: DistillCompaction; llm?: DistillLlm; transcript?: TranscriptReader; timeoutMs?: number; writeArtifact?: ArtifactWriter }
+export interface DistillDependencies { reader?: DistillReader; resolveAgent?: ResolveAgent; llm?: DistillLlm; transcript?: TranscriptReader; timeoutMs?: number; writeArtifact?: ArtifactWriter }
 
 /** Host-only owner of trash markers and their archive/restore operations. */
 export default class TrashService extends TypertRemoteService {
@@ -81,14 +81,14 @@ export default class TrashService extends TypertRemoteService {
       return persistence.stat(id)
     }, (id, stage) => this.report(id, stage, 'ok'))
     this.operationLog = new OperationLog(id => this.logHome(id), line => this.ctx.logger.info(line))
-    const services = compactionServices(ctx)
+    const services = sessionServices(ctx)
     const persistence = () => {
       const persistence = this.ctx.get('sessionPersistence')
       if (!persistence) throw new Error('TrashService requires sessionPersistence')
       return persistence
     }
     this.distiller = new SessionDistiller(dependencies.reader ?? sessionReader(persistence, id => this.purger.home(id)),
-      dependencies.resolveAgent ?? services.resolveAgent, dependencies.compaction ?? services.compaction, config.distillDir,
+      dependencies.resolveAgent ?? services.resolveAgent, config.distillDir,
       dependencies.timeoutMs, dependencies.writeArtifact, dependencies.llm ?? llmService(ctx), dependencies.transcript ?? transcriptReader(persistence))
     ctx.effect(() => async () => {
       this.stopped = true

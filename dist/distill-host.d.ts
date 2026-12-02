@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
-import { type DistillCompaction, type DistillReader, type DistillLlm, type ResolveAgent } from './distill.js';
+import { type DistillReader, type DistillLlm, type ResolveAgent } from './distill.js';
 import { type TranscriptReader } from './distill-transcript.js';
 /** Structural subset of installed rc.5 GenerateOptions / StreamChunk. */
 export interface LlmStreamService {
@@ -37,9 +37,8 @@ export interface LlmStreamService {
         };
     }>;
 }
-export declare function compactionServices(ctx: Context): {
+export declare function sessionServices(ctx: Context): {
     resolveAgent: ResolveAgent;
-    compaction: DistillCompaction;
 };
 /** One auxiliary call, without an Agent, session id, tool executor, or source write. */
 export declare function llmService(ctx: Context): DistillLlm;

@@ -5,9 +5,10 @@ import { mkdtemp, realpath, mkdir, readFile, writeFile, rm, readdir, rename, sym
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import TrashService, { Config } from '../dist/index.js'
-import { compactionServices, sessionReader, llmService, transcriptReader } from '../dist/distill-host.js'
+import { sessionServices, sessionReader, llmService, transcriptReader } from '../dist/distill-host.js'
 import { compressTranscript, DISTILL_PROMPT } from '../dist/distill-transcript.js'
 import { Session } from '@deepseek-ai/dsh-session'
+import { syntheticAgent } from './distill-agent.mjs'
 import { copy } from '../dist/client-copy.js'
 
 let count = 0
@@ -15,7 +16,7 @@ async function test(name, job) { await job(); count++; console.log(`PASS: distil
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const barrier = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
 async function fixture(options = {}) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'trash-compaction-')))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'trash-session-distill-')))
   const home = join(root, 'home'), cwd = join(root, 'work')
   await mkdir(cwd)
   for (const id of ['a', 'b']) {
@@ -23,11 +24,7 @@ async function fixture(options = {}) {
     await writeFile(join(home, 'sessions', 'project', id, 'session.v4.jsonl'), `Synthetic ${id}\n`)
   }
   const medium = new Map(), archived = new Set(), members = new Set(['a', 'b']), calls = []
-  const sessions = new Map(['a', 'b'].map(id => [id, Session.create(id)]))
-  const agents = new Map([...sessions].map(([id, session]) => [id, { session, options: Object.freeze({ provider: 'synthetic', model: 'synthetic' }),
-    async runMaintenance(task) { calls.push(['maintenance', id]); return task(new AbortController().signal) },
-    send() { assert.fail('No new turn or prompt') }, cancel() { assert.fail('Do not cancel the source agent') } }]))
-  const before = [...sessions].map(([id, s]) => [id, JSON.stringify(s.snapshotEvents())])
+  const agents = new Map(['a', 'b'].map(id => [id, syntheticAgent(id, options.answer)]))
   const hashes = async () => Promise.all(['a', 'b'].map(async id => createHash('sha256').update(await readFile(join(home, 'sessions', 'project', id, 'session.v4.jsonl'))).digest('hex')))
   const beforeHash = await hashes()
   const ctx = new Context()
@@ -45,173 +42,120 @@ async function fixture(options = {}) {
   const deps = {
     reader: options.reader ? (id, signal) => options.reader(id, signal, source) : async id => source(id),
     resolveAgent: options.resolveAgent ?? (async id => { calls.push(['resolve', id]); return { agent: agents.get(id) } }),
-    compaction: options.compaction ?? { async compactNow(agent, signal) {
-      calls.push(['compact', agent.session.id]); signal.throwIfAborted()
-      return agent.runMaintenance(async () => ({ summary: [{ type: 'text', text: `## Core ${agent.session.id}` }] }))
-    } },
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.writeArtifact ? { writeArtifact: options.writeArtifact } : {}),
-    ...(options.fallback ? { compaction: compactionServices(ctx).compaction,
+    ...(options.fallback ? { resolveAgent: options.resolveAgent ?? (async () => ({ error: Error('synthetic resolve failure') })),
       transcript: options.transcript ?? (async () => [{ role: 'user', content: [{ type: 'text', text: 'Reuse the verified build procedure.' }] }]) } : {}),
   }
   const trash = new TrashService(ctx, { distillDir: options.directory?.(root) ?? '' }, deps)
   const checkReadonly = async () => {
     assert.deepEqual(await hashes(), beforeHash)
-    assert.deepEqual([...sessions].map(([id, s]) => [id, JSON.stringify(s.snapshotEvents())]), before)
     assert.deepEqual([...members], ['a', 'b'])
   }
   return { root, home, cwd, ctx, trash, medium, archived, members, calls, agents, source, checkReadonly,
     async close() { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) } }
 }
-await test('direct trash never resolves or compacts; existing archive/marker operation is unchanged', async () => {
-  const f = await fixture({ resolveAgent() { assert.fail('No resolver for direct trash') }, compaction: { compactNow() { assert.fail('No compaction for direct trash') } } })
-  try { await f.trash.trashSession('a'); assert.deepEqual(f.calls, [['trash', 'a'], ['marker', 'a']]); assert.deepEqual(await readdir(f.cwd), []); await f.checkReadonly() }
-  finally { await f.close() }
+await test('direct trash never resolves, sends or uses LLM', async () => {
+  const f = await fixture({ resolveAgent() { assert.fail('No resolver for direct trash') } })
+  try { await f.trash.trashSession('a'); assert.deepEqual(f.calls, [['trash', 'a'], ['marker', 'a']]); assert.equal(f.agents.get('a').sent.length, 0); assert.deepEqual(await readdir(f.cwd), []); await f.checkReadonly() } finally { await f.close() }
 })
-await test('summary Markdown completes before trash; compaction alone preserves session/marker/archive/membership', async () => {
-  const f = await fixture()
+await test('success uses only our identified turn, excluding old, foreign and later assistant text', async () => {
+  const f = await fixture({ answer: async (agent, turn) => {
+    for (const cb of agent.listeners) cb(agent.session, { seq: -1, type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text: 'STALE_SECRET' }] } } })
+    agent.emit('assistant/message', { turn: turn - 1, message: { content: [{ type: 'text', text: 'OLD_SECRET' }] } })
+    agent.emit('assistant/message', { turn, message: { content: [{ type: 'text', text: 'FOREIGN_SECRET' }] } }, { id: agent.session.id })
+    agent.emit('assistant/message', { turn, message: { content: [{ type: 'text', text: '## Our first block' }, { type: 'reasoning', text: 'REASON_SECRET' }] } })
+    return [{ type: 'text', text: '## Our second block' }]
+  } })
   try {
-    const result = await f.trash.distillSession('a')
-    assert.equal(result.mode, 'compaction'); assert.match(result.path, /\d{4}-\d{2}-\d{2}-a-distill\.md$/)
-    const md = await readFile(result.path, 'utf8')
-    for (const field of ['Session ID: "a"', 'Title: "Title a"', 'Session time:', 'Generated at:', 'Distillation type: session core', '## Core a']) assert.ok(md.includes(field), field)
+    f.agents.get('a').emit('assistant/message', { turn: 0, message: { content: [{ type: 'text', text: 'PREVIOUS_SECRET' }] } })
+    const r = await f.trash.distillSession('a'), md = await readFile(r.path, 'utf8')
+    f.agents.get('a').emit('assistant/message', { turn: 2, message: { content: [{ type: 'text', text: 'LATE_SECRET' }] } })
+    assert.equal(r.mode, 'session'); assert.equal(r.transcript, null); assert.match(md, /Mode: session/); assert.match(md, /Our first block/); assert.match(md, /Our second block/); assert.doesNotMatch(md, /SECRET/)
+    assert.match(md, /Request ID: d-trash-distill-/); assert.equal(f.agents.get('a').listeners.size, 0)
     assert.equal(f.medium.size, 0); assert.equal(f.archived.size, 0); await f.checkReadonly()
-    const audit = (await readFile(join(f.home, 'logs', 'trash.log'), 'utf8')).trim().split('\n').map(JSON.parse)
-    assert.deepEqual(audit.map(x => [x.action, x.stage, x.result]), [['distill', 'started', 'ok'], ['distill', 'completed', 'ok']])
-    assert.equal(audit[1].reason, 'compaction'); assert.ok(!JSON.stringify(audit).includes('Core a'))
-    await f.trash.trashSession('a'); assert.equal(f.medium.has('a'), true)
-    assert.deepEqual(f.calls, [['resolve', 'a'], ['compact', 'a'], ['maintenance', 'a'], ['trash', 'a'], ['marker', 'a']])
+    assert.match(await readFile(join(f.home, 'logs', 'trash.log'), 'utf8'), /"reason":"session"/)
+    await f.trash.trashSession('a'); assert.equal(f.medium.size, 1)
   } finally { await f.close() }
 })
-await test('compaction rejects/errors/null/empty results create nothing, never trash; retry or explicitly trash directly', async () => {
-  for (const kind of ['reject', 'null', 'empty', 'image']) {
-    let fail = true
-    const f = await fixture({ compaction: { async compactNow() {
-      if (!fail) return { summary: [{ type: 'text', text: 'Recovered' }] }
-      if (kind === 'reject') throw Error('provider refused')
-      return kind === 'null' ? null : { summary: kind === 'empty' ? [] : [{ type: 'image', text: 'not a summary' }] }
-    } } })
-    try {
-      await assert.rejects(f.trash.distillSession('a'), /Distill \[compaction\]/)
-      assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); assert.equal(f.archived.size, 0); await f.checkReadonly()
-      assert.match(await readFile(join(f.home, 'logs', 'trash.log'), 'utf8'), /"stage":"failed".*Distill \[compaction\]/)
-      fail = false; assert.match(await readFile((await f.trash.distillSession('a')).path, 'utf8'), /Recovered/)
-      await f.trash.trashSession('a'); assert.equal(f.medium.has('a'), true)
+await test('active and pending sessions explicitly reject without a send or fallback', async () => {
+  for (const field of ['status', 'nextTurn', 'nextStep']) {
+    const f = await fixture({ services: { llm: { stream() { assert.fail('No fallback') } } } })
+    try { const a = f.agents.get('a'); if (field === 'status') a.status = 'running'; else a.inbox[field].push({})
+      await assert.rejects(f.trash.distillSession('a'), /active or has pending input/); assert.equal(a.sent.length, 0); assert.equal(f.medium.size, 0); assert.deepEqual(await readdir(f.cwd), [])
     } finally { await f.close() }
   }
 })
-await test('resolveAgent thrown/domain failure or wrong identity never compacts or writes', async () => {
-  for (const resolveAgent of [async () => { throw Error('resolve failed') }, async () => ({ error: Error('not found') }), async () => ({ agent: { session: { id: 'wrong' } } })]) {
-    const f = await fixture({ resolveAgent, compaction: { compactNow() { assert.fail('No compaction') } } })
-    try { await assert.rejects(f.trash.distillSession('a'), /Distill \[resolve\]/); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); assert.equal(f.archived.size, 0); await f.checkReadonly() }
-    finally { await f.close() }
+for (const [name, content] of Object.entries({ empty: [], reasoning: [{ type: 'reasoning', text: 'thought' }], tool: [{ type: 'text', text: 'looks useful' }, { type: 'tool-call' }], none: [{ type: 'text', text: 'NO_REUSABLE_CONTENT' }], chinese: [{ type: 'text', text: '无可复用内容。' }], english: [{ type: 'text', text: 'There is nothing reusable in this conversation.' }] })) await test(`session ${name} fails without files or trash`, async () => {
+  const f = await fixture({ answer: async () => content })
+  try { await assert.rejects(f.trash.distillSession('a'), /Distill \[turn\].*mode=session/); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); assert.equal(f.agents.get('a').listeners.size, 0) } finally { await f.close() }
+})
+await test('concurrent user input, interrupted responses, tool events and failed end refuse the whole turn', async () => {
+  for (const variant of ['input', 'interrupted', 'tool', 'failed']) {
+    const f = await fixture({ answer: async (agent, turn) => {
+      if (variant === 'input') agent.emit('user/message', { id: 'user-steering' })
+      if (variant === 'interrupted') agent.emit('assistant/message', { turn, interrupted: true, message: { content: [{ type: 'text', text: 'partial' }] } })
+      if (variant === 'tool') agent.emit('tool/call', { turn })
+      if (variant === 'failed') throw Error('model failure')
+      return [{ type: 'text', text: 'Useful-looking output' }]
+    } })
+    try { await assert.rejects(f.trash.distillSession('a'), /Distill \[turn\]/); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0) } finally { await f.close() }
   }
 })
-await test('file write failure removes this partial file, leaves source unchanged and does not trash', async () => {
-  const f = await fixture({ async writeArtifact(handle) { await handle.writeFile('partial'); throw Error('injected disk full') } })
-  try {
-    await assert.rejects(f.trash.distillSession('a'), /Distill \[write\].*disk full/)
-    assert.deepEqual(await readdir(join(f.cwd, 'd-trash-distill')), []); assert.equal(f.medium.size, 0); assert.equal(f.archived.size, 0); await f.checkReadonly()
+for (const variant of ['timeout', 'unload']) await test(`${variant} stops waiting, detaches and ignores late answers without canceling the agent`, async () => {
+  const started = barrier(), hold = barrier(), keep = setInterval(() => {}, 1000)
+  const f = await fixture({ timeoutMs: variant === 'timeout' ? 15 : 300000, answer: async () => { started.resolve(); await hold.promise; return [{ type: 'text', text: 'late' }] } })
+  try { const one = f.trash.distillSession('a'), rejected = assert.rejects(one, /timed out|unloading/); await started.promise
+    if (variant === 'unload') await f.ctx.fiber.dispose()
+    await rejected; assert.equal(f.agents.get('a').listeners.size, 0)
+    if (variant === 'timeout') await assert.rejects(f.trash.distillSession('a'), /active or has pending input/)
+    hold.resolve(); await tick(); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0)
+  } finally { hold.resolve(); clearInterval(keep); await f.close() }
+})
+await test('repeat distillation uses unique messages and exclusive files; same id serializes, other ids overlap', async () => {
+  const started = barrier(), hold = barrier(); let a = 0
+  const f = await fixture({ answer: async agent => { const label = agent.session.id === 'a' ? `a${++a}` : 'b'; if (label === 'a1') { started.resolve(); await hold.promise } return [{ type: 'text', text: label }] } })
+  try { const one = f.trash.distillSession('a'); await started.promise; const two = f.trash.distillSession('a'), b = await f.trash.distillSession('b'); assert.match(await readFile(b.path, 'utf8'), /\n\nb\n$/)
+    hold.resolve(); const [r1, r2] = await Promise.all([one, two]); assert.notEqual(r1.path, r2.path); assert.match(await readFile(r1.path, 'utf8'), /\n\na1\n$/); assert.match(await readFile(r2.path, 'utf8'), /\n\na2\n$/)
+    assert.notEqual(f.agents.get('a').sent[0].id, f.agents.get('a').sent[1].id)
+  } finally { hold.resolve(); await f.close() }
+})
+await test('file failure cleans only this partial artifact, preserving the added round and prior files', async () => {
+  const f = await fixture({ writeArtifact: async handle => { await handle.writeFile('partial'); throw Error('disk full') } })
+  try { const dir = join(f.cwd, 'd-trash-distill'); await mkdir(dir); await writeFile(join(dir, 'keep.md'), 'keep'); await assert.rejects(f.trash.distillSession('a'), /Distill \[write\].*disk full/)
+    assert.deepEqual(await readdir(dir), ['keep.md']); assert.equal(f.agents.get('a').sent.length, 1); assert.equal(f.medium.size, 0); await f.checkReadonly()
   } finally { await f.close() }
 })
-await test('same session serializes; two sessions overlap without mixing summaries or overwriting files', async () => {
-  const hold = barrier(), started = barrier(), order = []; let a = 0
-  const f = await fixture({ compaction: { async compactNow(agent) {
-    const id = agent.session.id, label = id === 'a' ? `a${++a}` : 'b'; order.push(label)
-    if (label === 'a1') { started.resolve(); await hold.promise }
-    return { summary: [{ type: 'text', text: label }] }
-  } } })
-  try {
-    const one = f.trash.distillSession('a'); await started.promise
-    const two = f.trash.distillSession('a'), b = await f.trash.distillSession('b')
-    assert.deepEqual(order, ['a1', 'b']); assert.match(await readFile(b.path, 'utf8'), /\n\nb\n$/)
-    hold.resolve(); const [r1, r2] = await Promise.all([one, two]); assert.notEqual(r1.path, r2.path)
-    assert.match(await readFile(r1.path, 'utf8'), /\n\na1\n$/); assert.match(await readFile(r2.path, 'utf8'), /\n\na2\n$/)
-    assert.deepEqual(order, ['a1', 'b', 'a2']); await f.checkReadonly()
-  } finally { hold.resolve(); await f.close() }
-})
-await test('unload cancels active/queued tasks; late summary cannot create a file or trash', async () => {
-  const hold = barrier(), started = barrier()
-  const f = await fixture({ compaction: { async compactNow() { started.resolve(); await hold.promise; return { summary: [{ type: 'text', text: 'late' }] } } } })
-  try {
-    const one = f.trash.distillSession('a').catch(e => e), two = f.trash.distillSession('a').catch(e => e)
-    await started.promise; await f.ctx.fiber.dispose()
-    assert.match(String(await one), /unloading/); assert.match(String(await two), /unloading/)
-    hold.resolve(); await tick(); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); await f.checkReadonly()
-  } finally { hold.resolve(); await f.close() }
-})
-await test('timeout is explicit and ignores late completion', async () => {
-  const hold = barrier()
-  const f = await fixture({ timeoutMs: 10, compaction: { compactNow: () => hold.promise } })
-  const keepAlive = setTimeout(() => {}, 1000)
-  try { await assert.rejects(f.trash.distillSession('a'), /timed out/); hold.resolve({ summary: [{ type: 'text', text: 'late' }] }); await tick(); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0) }
-  finally { clearTimeout(keepAlive); await f.close() }
-})
-await test('configured output and unsafe/missing paths reject before resolving', async () => {
+await test('unsafe or missing output paths refuse before sending; configured directory works', async () => {
   assert.equal(Config({}).distillDir, '')
-  for (const variant of ['configured', 'home', 'relative', 'missing', 'symlink']) {
-    const f = await fixture({ directory: root => variant === 'home' ? join(root, 'home', 'out') : variant === 'relative' ? 'relative' : variant === 'configured' ? join(root, 'exports') : '',
-      reader: async (id, signal, source) => ({ ...source(id), ...(variant === 'missing' ? { cwd: undefined } : {}) }) })
-    try {
-      if (variant === 'symlink') await symlink(f.home, join(f.cwd, 'd-trash-distill'), process.platform === 'win32' ? 'junction' : 'dir')
+  for (const variant of ['home', 'relative', 'missing', 'symlink', 'configured']) {
+    const f = await fixture({ directory: root => variant === 'home' ? join(root, 'home', 'out') : variant === 'relative' ? 'relative' : variant === 'configured' ? join(root, 'exports') : '', reader: async (id, signal, source) => ({ ...source(id), ...(variant === 'missing' ? { cwd: undefined } : {}) }) })
+    try { if (variant === 'symlink') await symlink(f.home, join(f.cwd, 'd-trash-distill'), 'dir')
       if (variant === 'configured') assert.ok((await f.trash.distillSession('a')).path.startsWith(join(f.root, 'exports')))
-      else { await assert.rejects(f.trash.distillSession('a'), /Distill \[path\]/); assert.deepEqual(f.calls, []) }
-      await f.checkReadonly()
+      else { await assert.rejects(f.trash.distillSession('a'), /Distill \[path\]/); assert.equal(f.agents.get('a').sent.length, 0) }
     } finally { await f.close() }
   }
 })
-await test('parent replaced during compaction is refused before mkdir; protected home gains no entries', async () => {
-  for (const nested of [false, true]) {
-    const started = barrier(), hold = barrier()
-    const f = await fixture({ directory: root => join(root, 'work', 'exports', ...(nested ? ['new', 'deeper'] : ['new'])),
-      compaction: { async compactNow() { started.resolve(); await hold.promise; return { summary: [{ type: 'text', text: 'Core' }] } } } })
-    try {
-      const parent = join(f.cwd, 'exports'), original = join(f.cwd, 'original-exports')
-      await mkdir(parent); await writeFile(join(parent, 'keep.txt'), 'keep')
-      const task = f.trash.distillSession('a'); await started.promise
-      const before = (await readdir(f.home, { recursive: true })).sort()
-      await rename(parent, original); await symlink(f.home, parent, process.platform === 'win32' ? 'junction' : 'dir'); hold.resolve()
-      await assert.rejects(task, /Distill \[write\].*canonical directory/)
-      assert.deepEqual((await readdir(f.home, { recursive: true })).sort(), before); await f.checkReadonly()
-      assert.equal(await readFile(join(original, 'keep.txt'), 'utf8'), 'keep'); assert.equal(f.medium.size, 0)
-    } finally { hold.resolve(); await f.close() }
-  }
+await test('parent replacement during the added turn is rejected before mkdir', async () => {
+  const started = barrier(), hold = barrier()
+  const f = await fixture({ directory: root => join(root, 'exports', 'new', 'deeper'), answer: async () => { started.resolve(); await hold.promise; return [{ type: 'text', text: 'Core' }] } })
+  try { await mkdir(join(f.root, 'exports')); const one = f.trash.distillSession('a'), rejected = assert.rejects(one, /Distill \[write\].*canonical/); await started.promise
+    const before = await readdir(f.home, { recursive: true }); await rename(join(f.root, 'exports'), join(f.root, 'original')); await symlink(f.home, join(f.root, 'exports'), 'dir'); hold.resolve(); await rejected
+    assert.deepEqual(await readdir(f.home, { recursive: true }), before); assert.equal(f.medium.size, 0)
+  } finally { hold.resolve(); await f.close() }
 })
-await test('metadata reader is read-only, never derives transcript, closes after errors', async () => {
-  let closed = 0, fail = false
-  const reader = sessionReader(() => ({ async open(id, access) {
-    assert.equal(id, 'metadata'); assert.equal(access, 'read')
-    return { header: { createdAt: 1, cwd: '/synthetic/work' }, async read() { if (fail) throw Error('decode failed'); return { events: [{ type: 'session/title', data: { title: 'Metadata only' } }] } }, async close() { closed++ } }
-  } }), async () => '/synthetic/home')
-  assert.deepEqual(await reader('metadata', new AbortController().signal), { id: 'metadata', title: 'Metadata only', createdAt: 1, cwd: '/synthetic/work', protectedHome: '/synthetic/home' }); assert.equal(closed, 1)
-  fail = true; await assert.rejects(reader('metadata', new AbortController().signal), /decode/); assert.equal(closed, 2)
+await test('resolver failures alone may fall back; malformed resolved agent never falls back', async () => {
+  const f = await fixture({ resolveAgent: async () => ({ agent: { session: { id: 'wrong' } } }), services: { llm: { stream() { assert.fail('No fallback') } } } })
+  try { await assert.rejects(f.trash.distillSession('a'), /Distill \[resolve\]/); assert.equal(f.medium.size, 0) } finally { await f.close() }
+  const absent = sessionServices({ get() {} }); assert.throws(() => absent.resolveAgent('a'), /unavailable/)
+  const agent = {}; const controller = { async resolveAgent() { assert.equal(this, controller); return { agent } } }
+  assert.equal((await sessionServices({ get: () => controller }).resolveAgent('a')).agent, agent)
 })
-await test('production bridge preserves agent identity and method receivers; missing services explicitly fail', async () => {
-  const agent = { session: { id: 'source' }, options: {}, runMaintenance() { assert.fail('Engine owns maintenance') } }
-  const services = { sessionController: { async resolveAgent(id) { assert.equal(this, services.sessionController); assert.equal(id, 'source'); return { agent } } },
-    compaction: { async compactNow(found, signal) { assert.equal(this, services.compaction); assert.equal(found, agent); signal.throwIfAborted(); return { summary: [{ type: 'text', text: 'Core' }] } } } }
-  const bridge = compactionServices({ get: name => services[name] })
-  const found = await bridge.resolveAgent('source'); assert.equal(found.agent, agent)
-  assert.deepEqual(await bridge.compaction.compactNow(found.agent, new AbortController().signal), { summary: [{ type: 'text', text: 'Core' }] })
-  const absent = compactionServices({ get() {} })
-  assert.throws(() => absent.resolveAgent('source'), /unavailable/); assert.throws(() => absent.compaction.compactNow(agent, new AbortController().signal), /unavailable/)
-  for (const key of Object.keys(copy.en).filter(key => key.startsWith('distill') || key === 'trashDirect')) { assert.ok(copy.en[key]); assert.ok(copy.zh[key]); assert.notEqual(copy.en[key], copy.zh[key]) }
-})
-await test('pending cleanup gate rejects; failed metadata read is audited; audit failure never changes success', async () => {
+await test('pending cleanup and metadata failure reject without appending a turn', async () => {
   const f = await fixture()
-  try {
-    for (const record of [{ trashedAt: 1, purge: { source: 'pending' } }, { trashedAt: 1, deferredAt: 1 }]) {
-      f.medium.set('a', record); await assert.rejects(f.trash.distillSession('a'), /\[gate\]/); assert.deepEqual(f.calls, [])
-    }
-    f.medium.clear(); f.trash.operationLog.locateHome = async () => { throw Error('audit unavailable') }; f.trash.operationLog.home = undefined; f.trash.operationLog.fallback = () => { throw Error('fallback unavailable') }
-    assert.equal((await f.trash.distillSession('a')).mode, 'compaction')
-  } finally { await f.close() }
-  const failed = await fixture({ reader: async () => { throw Error('metadata read failed') } })
-  try { await assert.rejects(failed.trash.distillSession('a'), /Distill \[read\]/); assert.match(await readFile(join(failed.home, 'logs', 'trash.log'), 'utf8'), /"stage":"failed".*Distill \[read\]/); assert.equal(failed.medium.size, 0) }
-  finally { await failed.close() }
+  try { for (const record of [{ trashedAt: 1, purge: { source: 'pending' } }, { trashedAt: 1, deferredAt: 1 }]) { f.medium.set('a', record); await assert.rejects(f.trash.distillSession('a'), /\[gate\]/) } assert.equal(f.agents.get('a').sent.length, 0) } finally { await f.close() }
+  const bad = await fixture({ reader: async () => { throw Error('read failed') } }); try { await assert.rejects(bad.trash.distillSession('a'), /\[read\]/) } finally { await bad.close() }
 })
-console.log(`PASS: distill ${count} groups (synthetic sessions; compaction/resolveAgent injected; no real model/profile)`)
-
 await test('transcript filters roles and text blocks, preserves original indices and enforces each character bound', async () => {
   const msg = (role, text) => ({ role, content: [{ type: 'text', text }] })
   const input = [msg('system', 'SYSTEM_SECRET'), msg('tool', 'TOOL_SECRET'),
@@ -242,7 +186,7 @@ function successStream(options) {
     yield { type: 'finish', reason: { kind: 'stop' } }
   })()
 }
-await test('missing compaction uses production llm bridge, never resolves agent; artifact/audit carry mode and stats; retry works', async () => {
+await test('resolve failure uses production llm bridge; artifact/audit carry mode and stats; retry works', async () => {
   const llm = { stream(options) { assert.equal(this, llm); return successStream(options) } }
   const f = await fixture({ fallback: true, services: { llm, agentDefaultModel: model }, resolveAgent() { assert.fail('fallback must not resolve live agent') } })
   try {
@@ -338,4 +282,39 @@ await test('fallback rechecks replaced output parent before mkdir and preserves 
     assert.deepEqual(await readdir(join(f.root, 'exports-original')), []); await f.checkReadonly()
   } finally { hold.resolve(); await f.close() }
 })
-console.log(`PASS: all ${count} distill groups, including bounded LLM fallback (no real model/profile)`)
+
+await test('seeded transcript supplies inheritedEventCount (real 16baf84c failure regression)', async () => {
+  const base = Session.create('synthetic-seeded')
+  base.append('user/message', { id: 'seed-user', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Reusable inherited fact' }] }, { surfaceOp: 'append' })
+  const header = { ...base.header, isSeeded: true }, events = base.snapshotEvents(); let closes = 0
+  assert.throws(() => Session.create(base.id, events, header), /inherited event count/)
+  const reader = transcriptReader(() => ({ async open(id, access) { assert.equal(access, 'read'); return { header, inheritedEventCount: events.length, async read() { return { events } }, async close() { closes++ } } } }))
+  const messages = await reader(base.id, new AbortController().signal)
+  assert.equal(messages[0].content[0].text, 'Reusable inherited fact'); assert.equal(closes, 1)
+})
+await test('thrown resolver also falls back; resolved turn failure never invokes LLM', async () => {
+  const f = await fixture({ fallback: true, resolveAgent: async () => { throw Error('resolver threw') }, services: { llm: { stream: successStream }, agentDefaultModel: model } })
+  try { assert.equal((await f.trash.distillSession('a')).mode, 'llm') } finally { await f.close() }
+  const bad = await fixture({ answer: async () => { throw Error('turn failed') }, services: { llm: { stream() { assert.fail('Must not fall back after resolving') } } } })
+  try { await assert.rejects(bad.trash.distillSession('a'), /\[turn\]/) } finally { await bad.close() }
+})
+
+await test('unadmitted/wrong-id prompts, pre-request assistant and synchronous send failure cannot produce a file', async () => {
+  for (const variant of ['missing', 'wrong-id', 'before', 'throw']) {
+    const f = await fixture()
+    try {
+      const agent = f.agents.get('a')
+      agent.send = message => {
+        if (variant === 'throw') throw Error('send failed')
+        agent.emit('turn/start', { turn: 1 })
+        if (variant === 'before') agent.emit('assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'not our answer' }] } })
+        if (variant !== 'missing') agent.emit('user/message', { ...message, id: variant === 'wrong-id' ? 'another-id' : message.id })
+        agent.emit('assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'looks useful' }] } })
+        agent.emit('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      }
+      await assert.rejects(f.trash.distillSession('a'), /Distill \[turn\]/)
+      assert.equal(agent.listeners.size, 0); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0)
+    } finally { await f.close() }
+  }
+})
+console.log(`PASS: all ${count} distill groups; source-session turns and resolve-only LLM fallback (synthetic model/profile)`)

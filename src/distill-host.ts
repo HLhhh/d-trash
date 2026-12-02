@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Session } from '@deepseek-ai/dsh-session'
-import { abortable, type DistillCompaction, type DistillReader, type DistillLlm, type ResolveAgent } from './distill.js'
+import { abortable, type DistillReader, type DistillLlm, type ResolveAgent } from './distill.js'
 import { DISTILL_PROMPT, type TranscriptReader } from './distill-transcript.js'
 
 /** Structural subset of installed rc.5 GenerateOptions / StreamChunk. */
@@ -15,28 +15,20 @@ export interface LlmStreamService {
 }
 
 /** Optional public services, verified in installed DSH rc.5 source.
- * Resolve lookups per invocation so ordinary trash works without compaction.
+ * Resolve lookups per invocation so ordinary trash works without a session controller.
  */
 interface RuntimeLookup {
   get(name: 'sessionController'): { resolveAgent: ResolveAgent } | undefined
-  get(name: 'compaction'): DistillCompaction | undefined
   get(name: 'llm'): LlmStreamService | undefined
   get(name: 'agentDefaultModel'): { currentSelection(): { provider: string; model: string; reasoningEffort?: string } } | undefined
 }
-export function compactionServices(ctx: Context): { resolveAgent: ResolveAgent; compaction: DistillCompaction } {
+export function sessionServices(ctx: Context): { resolveAgent: ResolveAgent } {
   const runtime = ctx as unknown as RuntimeLookup
-  return {
-    resolveAgent: id => {
-      const controller = runtime.get('sessionController')
-      if (!controller) throw new Error('DSH sessionController is unavailable')
-      return controller.resolveAgent(id)
-    },
-    compaction: { available: () => typeof runtime.get('compaction')?.compactNow === 'function', compactNow(agent, signal) {
-      const engine = runtime.get('compaction')
-      if (!engine) throw new Error('DSH context compaction is unavailable')
-      return engine.compactNow(agent, signal)
-    } },
-  }
+  return { resolveAgent: id => {
+    const controller = runtime.get('sessionController')
+    if (!controller) throw new Error('DSH sessionController is unavailable')
+    return controller.resolveAgent(id)
+  } }
 }
 
 /** One auxiliary call, without an Agent, session id, tool executor, or source write. */
@@ -85,7 +77,7 @@ export function transcriptReader(persistence: () => SessionPersistence): Transcr
     try {
       const { events } = await handle.read(undefined, undefined, { signal })
       signal.throwIfAborted()
-      return Session.create(id, events, handle.header).deriveMessages()
+      return Session.create(id, events, handle.header, handle.inheritedEventCount).deriveMessages()
     } finally { await handle.close() }
   }
 }
