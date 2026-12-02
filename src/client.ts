@@ -171,8 +171,15 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
       const h = React.createElement
       // File receipts survive source-row unmounts, independently of markers.
       // Kept only for this Client lifetime; files themselves remain on disk.
-      let savedFiles: readonly { sessionId: SessionId; path: string }[] = []
+      let savedFiles: readonly (DistillResult & { sessionId: SessionId })[] = []
       const savedListeners = new Set<() => void>()
+
+      function DistillReceipt({ result, t }: { result: DistillResult; t: Translate }): Element {
+        const stats = result.transcript
+        return h('span', null, t(result.mode === 'llm' ? 'distillModeLlm' : 'distillModeCompaction'),
+          stats ? ` · ${t('distillStats', { original: String(stats.originalMessages), retained: String(stats.retainedMessages),
+            truncated: t(stats.truncated ? 'distillYes' : 'distillNo') })}` : ` · ${t('distillStatsHost')}`)
+      }
 
       function TrashIcon({ size = 14 }: { size?: number } = {}): Element {
         return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
@@ -385,6 +392,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
             artifacts.length > 0 && h('div', { className: 'trash-saved' },
               h('p', { role: 'status' }, t('distillSaved')),
               ...artifacts.map(artifact => h('label', { key: artifact.path }, artifact.sessionId,
+                h('p', null, h(DistillReceipt, { result: artifact, t })),
                 h('input', { readOnly: true, value: artifact.path, title: artifact.path,
                   'aria-label': `${t('distillFileHint')}: ${artifact.sessionId}`,
                   onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })))),
@@ -497,7 +505,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           h('p', null, t('distillConfirm')),
           pending && h('p', { role: 'status' }, t(phase === 'distilling' ? 'distillRunning' : 'moving')),
           error && h('p', { role: 'alert', className: 'trash-error' }, t(phase === 'failed' ? 'distillFailed' : 'moveFailed', { reason: error })),
-          result && h('label', null, t('distillFileHint'), h('input', { readOnly: true, value: result.path,
+          result && h('label', null, h(DistillReceipt, { result, t }), h('p', null, t('distillFileHint')), h('input', { readOnly: true, value: result.path,
             'aria-label': t('distillFileHint'), onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })),
           h('div', { className: 'trash-panel-actions' },
             h('button', { type: 'button', disabled: pending, onClick: () => { void execute(true) } }, t('distillAndTrash')),
@@ -642,7 +650,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           }
           const distillSession = async (id: SessionId): Promise<DistillResult> => {
             const result = unwrap(await trash.distillSession(id))
-            savedFiles = [...savedFiles, { sessionId: id, path: result.path }]
+            savedFiles = [...savedFiles, { ...result, sessionId: id }]
             for (const notify of savedListeners) notify()
             return result
           }

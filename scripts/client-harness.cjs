@@ -26,8 +26,15 @@ const React = {
 
 function mount(entry, extra = {}) {
   const states = new Map()
+  const retired = []
   const props = { sessionId: 'ui-session', t: translate, ...entry.options.inject?.(), ...extra }
+  let visited
+  function cleanup(state) {
+    state.disposed = true
+    for (const item of state.values) item?.cleanup?.()
+  }
   function renderComponent(component, input, path) {
+    visited.add(path)
     const state = states.get(path) ?? { cursor: 0, values: [], effects: [], disposed: false, lateUpdates: 0 }
     states.set(path, state)
     hooks = state; state.cursor = 0; state.effects = []
@@ -41,16 +48,17 @@ function mount(entry, extra = {}) {
     return { ...tree, children: tree.children?.map((child, i) => expand(child, `${path}/${child?.props?.key ?? i}`)) }
   }
   const render = () => {
-    return renderComponent(entry.component, props, 'root')
+    visited = new Set()
+    const tree = renderComponent(entry.component, props, 'root')
+    for (const [path, state] of states) if (!visited.has(path)) { cleanup(state); retired.push(state); states.delete(path) }
+    return tree
   }
   return {
     render,
-    get lateUpdates() { return [...states.values()].reduce((n, state) => n + state.lateUpdates, 0) },
+    get lateUpdates() { return [...states.values(), ...retired].reduce((n, state) => n + state.lateUpdates, 0) },
     unmount() {
-      for (const state of states.values()) {
-        state.disposed = true
-        for (const item of state.values) item?.cleanup?.()
-      }
+      for (const state of states.values()) cleanup(state)
+      retired.push(...states.values()); states.clear()
     },
   }
 }

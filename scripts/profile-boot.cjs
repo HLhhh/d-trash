@@ -85,7 +85,11 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
 let ctx
 async function main() {
   const boot = installed('@deepseek-ai/dsh-app-boot')
-  const { Context, FiberState } = installed('@deepseek-ai/cordis')
+  const { Context } = installed('@deepseek-ai/cordis')
+  // const enum is erased from rc.5 JavaScript; verify its source before using values.
+  const cordisSource = fs.readFileSync(path.join(path.dirname(installed.resolve('@deepseek-ai/cordis/package.json')), 'src/fiber.ts'), 'utf8')
+  assert.match(cordisSource, /enum FiberState\s*\{\s*PENDING,\s*LOADING,\s*ACTIVE,/)
+  const FiberState = { PENDING: 0, ACTIVE: 2 }
   const installAnchor = path.join(process.env.DSH_INSTALL_DIR, 'package.json')
   const home = path.dirname(path.dirname(directory))
   assert.equal(boot.resolveProfileDir(path.basename(directory), home), directory)
@@ -106,7 +110,7 @@ async function main() {
   }, profile)
   const entries = boot.composeEntries([patches])
   const relevant = new Set(['@deepseek-ai/dsh-typert-registry', '@deepseek-ai/dsh-typert-loader',
-    '@deepseek-ai/dsh-api-gateway', '@deepseek-ai/dsh-storage-domain', manifest.name])
+    '@deepseek-ai/dsh-api-gateway', '@deepseek-ai/dsh-storage-domain', '@deepseek-ai/dsh-llm', manifest.name])
   const selected = entries.filter(row => relevant.has(row.name))
   assert.equal(selected.length, relevant.size, 'Every required row must occur once in real composition')
   emit('real-profile-resolution', {
@@ -123,7 +127,9 @@ async function main() {
   await ctx.plugin(installed('@deepseek-ai/cordis-plugin-loader').default)
   const packages = new boot.PluginPackages(ctx, { resolution })
   const medium = new Map(), archived = new Set(), operations = [], events = []
-  ctx.provide('storage', { backend: { get(name) {
+  const { storageBackendServiceKey } = installed('@deepseek-ai/dsh-storage')
+  ctx.provide(storageBackendServiceKey('json'), {})
+  ctx.provide('storage', { mount() { return () => {} }, backend: { get(name) {
     assert.equal(name, 'json') // real storage-domain config; medium stays in memory
     return { kv: { async open() { return {
       async loadAll() { return { global: null, tables: { trash: Object.fromEntries(medium) } } },
@@ -155,11 +161,11 @@ async function main() {
   await boot.mountRootInclude(ctx, path.join(directory, 'cordis.yml'), [{ insert: selected }])
   await ctx.loader.await()
   // Manifest imports in internal/plugin observers are not Loader entry tasks.
-  for (let turn = 0; turn < 200 && !ctx.typert.local.get(endpoint); turn++) await tick()
+  for (let turn = 0; turn < 200 && (!ctx.typert.local.get(endpoint) || !ctx.get('trash')); turn++) await new Promise(resolve => setTimeout(resolve, 10))
   for (const name of relevant) {
     const row = [...ctx.loader.entries()].find(row => row.options.name === name)
     assert.ok(row?.fiber, `${name}: missing fiber`)
-    assert.equal(row.fiber.state, FiberState.ACTIVE, `${name}: fiber must be ACTIVE`)
+    assert.equal(row.fiber.state, FiberState.ACTIVE, `${name}: fiber must be ACTIVE; dependencies=${JSON.stringify(Object.keys(row.fiber.inject).map(key => [key, !!ctx.get(key)]))}`)
     assert.equal(row.parent.tree.ctx.baseUrl, url(directory))
   }
   assert.ok(ctx.get('trash'), 'Host class must provide trash, not merely a Loader row')
@@ -173,6 +179,45 @@ async function main() {
   assert.equal(archived.has('strict-probe'), true)
   emit('real-profile-host-boot', { provided: true, manifest: true, strict: true, src: true,
     gatewayInvoke: 'ok', events, operations: [...operations] })
+
+  // Query real profile composition and mounted LLM runtime; no provider plugins,
+  // controller, source sessions or model requests are started by this probe.
+  const compactionRows = entries.filter(row => /compaction/.test(row.name ?? ''))
+  assert.ok(compactionRows.some(row => row.name === '@deepseek-ai/dsh-compaction-basic' && row.disabled === true))
+  assert.equal(profile.layers.some(row => /compaction/.test(row.packageName)), false)
+  emit('real-profile-compaction-rows', { rows: compactionRows.map(({ id, name, disabled }) => ({ id, name, disabled: !!disabled })) })
+  assert.equal(ctx.get('compaction'), undefined)
+  const realLlm = ctx.get('llm')
+  assert.equal(typeof realLlm.stream, 'function')
+  const { compactionServices, llmService } = await import('../dist/distill-host.js')
+  const { SessionDistiller } = await import('../dist/distill.js')
+  const { AgentDefaultModelConfig } = installed('@deepseek-ai/dsh-agent-default-model')
+  // Real selection implementation with synthetic volatile config: no real
+  // provider/model settings or credentials are used, and no save is called.
+  new AgentDefaultModelConfig(ctx, { provider: { get: () => 'synthetic' }, model: { get: () => 'stub' }, reasoningEffort: { get: () => undefined } })
+  const stream = realLlm.stream
+  let llmCalls = 0
+  realLlm.stream = function (options) {
+    assert.deepEqual(options.tools, [])
+    assert.equal(options.provider, 'synthetic'); assert.equal(options.model, 'stub')
+    llmCalls++
+    return (async function* () {
+      yield { type: 'text-delta', index: 0, text: '## Synthetic profile fallback evidence' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })()
+  }
+  const distiller = new SessionDistiller(async id => ({ id, title: 'synthetic', createdAt: 1, cwd: temporary }),
+    () => { assert.fail('Missing compaction must not resolve an Agent') }, compactionServices(ctx).compaction,
+    '', 300000, undefined, llmService(ctx), async () => [{ role: 'user', content: [{ type: 'text', text: 'Synthetic profile check; preserve source data.' }] }])
+  try {
+    const result = await distiller.run('synthetic-profile-fallback')
+    assert.equal(result.mode, 'llm'); assert.equal(result.transcript.retainedMessages, 1)
+    assert.match(fs.readFileSync(result.path, 'utf8'), /Mode: llm/)
+    assert.equal(llmCalls, 1)
+    emit('real-profile-distill-fallback', { composition: 'real desktop profile, read only', compactionQuery: 'undefined',
+      compactionProvider: 'shipped basic row disabled; no compaction bundle', llmQuery: 'installed LlmRuntime', productionBranch: 'llm', stream: 'injected substitute',
+      defaultSelection: 'real implementation; synthetic volatile values', transcript: 'synthetic seam', markdown: true, modelCalled: false })
+  } finally { distiller.dispose(); realLlm.stream = stream }
 
   // A: remove the scanner and use a fresh registry (hasSeen forbids fallback for withdrawn strict IDs).
   const scanner = [...ctx.loader.entries()].find(row => row.options.name === '@deepseek-ai/dsh-typert-loader')

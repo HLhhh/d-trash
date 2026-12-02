@@ -168,7 +168,9 @@ class TestRemote extends Service {
       }, async distillSession(id) {
         panelCalls.push(['distillSession', id])
         if (panelFailures.distillSession) return { ok: false, error: { message: 'Distill [compaction]: injected failure' } }
-        return { ok: true, value: { path: `/synthetic/${id}-distill.md`, summary: 'Saved summary', mode: 'compaction' } }
+        return { ok: true, value: { path: `/synthetic/${id}-distill.md`, summary: 'Saved summary',
+          mode: id.endsWith('llm-success') ? 'llm' : 'compaction',
+          transcript: id.endsWith('llm-success') ? { originalMessages: 20, retainedMessages: 12, truncated: true } : null } }
       }, ...Object.fromEntries(['listTrash', 'restoreSession', 'removeFromTrash', 'emptyTrash'].map(method => [method, async (...args) => {
         panelCalls.push([method, ...args])
         if (panelFailures[method] === 'throw') throw new Error(`transport ${method}`)
@@ -329,4 +331,5 @@ await import('./reappear-regressions.mjs')
 
 await import('./distill-regressions.mjs')
 
+await import('./audit-regressions.mjs')
 await import('./review3fix-regressions.mjs')

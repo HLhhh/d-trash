@@ -1,0 +1,111 @@
+# 计划 → 实现 → 测试可追溯审计
+
+日期：2026-12-02；版本保持 0.3.1。唯一计划依据：[PLAN.md](./PLAN.md)，包含 0–4、日志/轮转/幽灵记录/排队/removed、5.1、5.2 与 EPERM 两级，以及末节第 5 期修订。相同承诺在各期重复出现时合并为一行；历史逻辑删除、staging→rm、永久删除及原 preset/task 提炼不作为当前功能，旧凭据恢复仍逐项审计。
+
+最终矩阵：**covered 94 / gap 3 / divergent 0**，共 97 行。covered 表示列出的断言在注明的实现/平台/seam范围有效，不表示整条GUI/跨平台端到端已验证。gap 保留为明确未验边界，不能拿SKIP、命令退出0或替身成功充数。32+ 项受控变异在副本中实测断言变红，见下表；不是全程序形式化证明。
+
+审计起始工作区干净；期间另一个工作流更新了提炼实现及 PLAN 末节（缺 compaction 的 LLM 分支）、AGENTS/README/DETAIL 与相关回归。本报告按最终 PLAN 纳入该增量，未撤销或把它记成本轮审计发现的修复。当前压缩分支失败仍必须报错，不能因 LLM 绿测而绕过。此次审计不运行真实 profile boot（discovery 清除 DSH_PROFILE_DIR），不安装 bundle、不改核心/profile、不碰真实会话/真实 ~/.Trash。
+
+## 矩阵
+
+实现位置按本轮最终源码定位；测试路径均在 scripts/ 下。Mxx 为下面变异编号。
+
+| ID | PLAN 条目与承诺 | 实现位置 | 现有/补充测试及关键断言 | 结论 |
+| --- | --- | --- | --- | --- |
+| A01 | 0.1：strict ESM、Host service class、6 Remote 与 trash namespace | `src/index.ts:59` | smoke: remoteMethods/descriptor 数量、位置参数→named wire；discovery: Gateway 真路由 | covered |
+| A02 | 0.1：domain trash/version 1，惰性共享打开、失败重试、卸载等待关闭 | `src/index.ts:451` | host: M2 三组打开/关闭；discovery: 真实 JSON backend 重开；M06 | covered |
+| A03 | 0.1：Typert 临时解引用不污染依赖，Client 内联无 external | `scripts/generate-typert.mjs:10` | generator: 依赖字节/目录/link 哈希不变、产物相同；build-client: imports 为空 | covered |
+| A04 | 0.1、开源整理：公开包/exports/资源齐全，MIT，0.3.1，内部 id 不变 | `package.json:3` | smoke 身份/version1；audit-pack 每个 export/必要文件与负向清单 | covered |
+| S01 | 0.3、1：普通 trash=marker∩archived；原生 archive 不写 marker | `src/index.ts:427` | host: archive-only 不入列表/native unarchive 后 marker 清除；M03 | covered |
+| S02 | 0.3、1：原生取消归档允许短暂 stale，读取循环持久对账 | `src/index.ts:438` | host: cleanup 期间第二次 unarchive、失败重试、首次离线 stale；M03 | covered |
+| S03 | 0.3、1：收进 archive(stopActivity)→写前归档检查→put→写后检查 | `src/index.ts:159` | review2fix B1 + audit marker-races：写前 puts=0；写后拒绝前已删 marker；M01/M02 | covered |
+| S04 | 0.3、1：archive pre/post commit 拒绝不新增 marker，保留已提交归档 | `src/index.ts:167` | host: archive before commit / stopActivity 两组；已归档状态明确断言 | covered |
+| S05 | 0.3、1：put 失败仅撤销新归档；已有 marker/unknown-state 不危险撤销 | `src/index.ts:178` | host: 原生归档、替换 metadata、StorageError unknown-state；M04 | covered |
+| S06 | 0.3、1：普通 restore 删 marker→unarchive；失败且仍归档才精确补回 | `src/index.ts:191` | host: delete失败/unarchive pre/post commit/补偿双错/cause；M05 | covered |
+| S07 | 0.3、1：操作及补偿同 id 串行，list/remove/empty/dispose 全局栅栏 | `src/index.ts:463` | host B2 各 barrier；phase4 paused move；distill 同/跨 id；M06 | covered |
+| S08 | 0.3、4：purge 诊断不受交集对账丢弃；restore/retrash 拒绝 | `src/index.ts:196` | phase4 三种记录失败后 list保留、restore/retrash拒绝；system-trash retry | covered |
+| S09 | 0.3：Remote 只给记录副本和 purgePending/deferred，无路径/时间泄漏 | `src/index.ts:440` | smoke 改副本不改表；phase4 private purge 未跨Remote；deferred timestamp 隐藏 | covered |
+| P01 | 4 门禁、5.2：stat header/id/kind/绝对 path、两层 sessions、canonical、dev/ino | `src/purge.ts:91` | phase4 15种门禁与替换、ghost 非JSONL/relative/no-location；真实目录未变 | covered |
+| P02 | 4 定位：由 stat/source 反推 home；缺/错 DSH_HOME 不重定向 | `src/purge.ts:75` | phase4 错误 home/source/cache 内容不变；ghost 重启他会话 home | covered |
+| P03 | 4 租约、5.2：POSIX 既有普通 O_NOFOLLOW 锁、官方 flock；不创建/截断/unlink | `src/write-lease.ts:23` | phase4 真子进程竞争/inode不变/缺锁拒绝；discovery 官方双向互斥 | covered |
+| P04 | 平台兼容：Windows 同名 case-folded count-1 信号量，不依赖锁文件 | `src/write-lease.ts:12` | platform 原生6项（本机SKIP）；platform-evidence 官方协议双向（本机POSIX）；仅当前平台 covered | covered |
+| P05 | 4、5.2：取锁后复核身份、租约与归档，intent 前不能移走 | `src/purge.ts:129` | phase4 stat第2次替换/intent unavailable、operation-log各阶段；M15 | covered |
+| P06 | 5.2：新 intent 严格 source/dev/ino/moving，不存目标；写入时去 deferredAt | `src/purge.ts:136` | system-trash Object.keys 精确断言；deferred manual retry；M15 | covered |
+| P07 | 4、5.2：intent后最终复核 source/log/dev/ino/lease/archive+marker | `src/purge.ts:144` | phase4 native unarchive/ancestor替换；ghost locked/intent后undefined仍拒绝 | covered |
+| P08 | 5.2：整个目录同卷移动，多代/嵌套 payload 保留；无copy/rm兜底 | `src/system-trash.ts:72` | system-trash native两级 payloadTree/inode/旧代；review3源码无危险binding；M18 | covered |
+| P09 | 5.2：移动后先确认源不存在，再释放租约，之后才清记录 | `src/purge.ts:152` | system-trash 假成功适配器必须拒绝；phase4 真实锁竞争/顺序；M12 | covered |
+| P10 | 4、5.2：detach只实际成员，逐项尝试/失败汇总，重试跳过已完成 | `src/index.ts:234` | phase4 无归属/多归属失败重试；discovery 真实 WorkspaceEntity | covered |
+| P11 | 4、5.2：detach→unarchive→marker→removed→projection；必要失败保留凭据 | `src/index.ts:372` | operation-log 完整JSONL数组；phase4各记录阶段失败重试；M07/M08 | covered |
+| P12 | 5.2：移动前失败保留源/intent，重试先身份核对撤销再全门禁 | `src/index.ts:320` | system-trash interruption before/after ack、source replacement、全门禁重试 | covered |
+| P13 | 5.2：source不在才续记录清理；不枚举/猜系统目标 | `src/purge.ts:182` | system-trash restart moved+stat throws；phase4 SIGKILL与发现目录规则 | covered |
+| P14 | 4、5.2：remove/empty先恢复所有已有凭据；别项失败隔离 | `src/index.ts:220` | phase4 unknown目标仍恢复旧记录；system-trash legacy lost ack；日志recovery失败保留 | covered |
+| P15 | 4、5.2：旧 staging只接受同home兄弟直属id前缀及身份 | `src/purge.ts:192` | phase4 outside/in-root/nested target拒绝且记录/payload不变 | covered |
+| P16 | 5.2：旧 target剩余目录仍只移入系统回收站；deleting允许缺锁 | `src/purge.ts:213` | phase4 legacy partial rm lost lock；system-trash legacy staged/unmoved | covered |
+| P17 | 5.2：旧source/target均无时必须有deleting/logsDeleted/moving证据 | `src/purge.ts:201` | audit legacy-evidence：无证据拒绝、有deleting后只清记录；M13 | covered |
+| P18 | 4、5.2：无凭据陌生staging不扫不移动删除 | `src/purge.ts:179` | phase4 发现dot project正对照、陌生兄弟/旧根目录内容不变 | covered |
+| P19 | 幽灵记录：只有首次 stat===undefined 才跳锁/intent移动、清记录 | `src/purge.ts:95` | ghost 清理顺序/禁调用移动、成功计数；M14 | covered |
+| P20 | 幽灵记录：stat抛EIO/ENOENT、无效snapshot或后续undefined不得当不存在 | `src/purge.ts:94` | ghost 原错cause/记录与文件不变、后续复核失败、非法凭据不绕过 | covered |
+| P21 | 5.2 macOS：优先O_DIRECTORY+O_NOFOLLOW、fstat类型/dev/ino检查，dirfd renameatx_np | `src/system-trash.ts:137` | system-trash native ABI/目标父替换；audit mac-handles fstat/type/device拒绝；M17 | covered |
+| P22 | 5.2 macOS：所有已打开句柄成功/校验/最终门禁/rename失败均finally close | `src/system-trash.ts:145` | audit mac-handles 7种路径，close=1且真实fd EBADF；M16 | covered |
+| P23 | 5.2 EPERM：仅5种open权限/能力错误走同步renamex回退，EIO等不回退 | `src/system-trash.ts:120` | system-trash 5错误成功、unexpected EIO拒绝；fstat错误绝不回退 | covered |
+| P24 | 5.2 EPERM：异步recheck先完成，再同步复核home/.Trash/source且无await到rename | `src/system-trash.ts:128` | system-trash 等待中symlink/普通目录替换拒绝并比全payload；源码同步区间审查 | covered |
+| P25 | 5.2 macOS：两级RENAME_EXCL拒绝空/非空冲突、跨设备拒绝 | `src/system-trash.ts:13` | system-trash 两级×空/非空collision、EXDEV且gate不调用；实际native ABI | covered |
+| P26 | 5.2 Windows：只读路径/卷/bin预检，stdcall/32pack/64align/SUCCEEDED | `src/system-trash.ts:48` | review3fix HRESULT signed/uint与bin替换/UNC/长路径/别名；ABI源码断言，原生见GAP-W | covered |
+| P27 | 5.2 Windows：预检成功仍ENOTSUP、无COM删除、源/intent/归属保留、无removed | `src/system-trash.ts:98` | review3fix Host retry/empty多payload不变、无通知；预检替身不等于Windows原生 | covered |
+| P28 | 5.2 边界：其它平台与跨卷拒绝、无copy或永久删除兜底 | `src/system-trash.ts:79` | system-trash linux gate不调用、EXDEV payload保留；M18 | covered |
+| P29 | 平台兼容：sharing最多5次、仅Windows指定码，每次再门禁，EXDEV不重试 | `src/fs-retry.ts:16` | platform 次数精确断言与Windows archive gate（原生平台项本机SKIP） | covered |
+| P30 | 4、5.2：投影失败warning；安全home/key门禁；附件等其它对象保留 | `src/purge.ts:231` | phase4 b会话/错home不变、projection失败不逆转；ghost无可靠home不猜路径 | covered |
+| E01 | 0.3、4：remove成功true，非trash/stale拒绝；partial cleanup阶段化可重试 | `src/index.ts:218` | phase4 not-trash/unarchived/各阶段重试；reappear失败不发通知 | covered |
+| E02 | 0.3、4、排队：empty全部尝试，成功数/真失败数/排队数分别汇总 | `src/index.ts:227` | deferred AggregateError.errors只含真失败；system-trash mixed、重试2、empty0 | covered |
+| E03 | 排队方案A：仅初次lock-busy+无purge+仍归档可defer；稳定首次时间 | `src/index.ts:397` | deferred timestamp不刷新、inode不变、非lock EBUSY不排队；M10 | covered |
+| E04 | 排队方案A：队列落盘失败是真失败，不发虚假确认 | `src/index.ts:401` | deferred queue persistence failed无D_TRASH_DEFERRED、无timestamp | covered |
+| E05 | 排队方案A：恢复排队项仅去deferredAt，保留日志/归档/成员/普通marker | `src/index.ts:198` | deferred restore取消后重启保留、再次restore普通语义；M11 | covered |
+| E06 | 排队方案A：启动0ms unref不阻塞；逐项全局栅栏重读，仍busy留到下次启动 | `src/index.ts:126` | deferred 真实Cordis init/启动成功/仍忙其它继续/挂起不阻塞init | covered |
+| E07 | 排队方案A：服务/domain未就绪退避、凭据不自动扫描；卸载取消timer并等待 | `src/index.ts:112` | deferred stat/domain重试、purge优先、不再追锁、dispose后日志不增 | covered |
+| N01 | removed交付：只在marker删除成功后通知，失败/排队/仅recovery无通知 | `src/index.ts:389` | reappear 14场景 exact ids/stages与延迟通知；M07/M08 | covered |
+| N02 | removed交付：监听器同步抛错只warning、不改删除返回值/empty数 | `src/index.ts:415` | reappear ghost/physical listener throws、empty警告仍2；M09 | covered |
+| N03 | removed交付：公开事件到真实Client catalog/未分组；不承诺可靠送达 | `scripts/reappear-evidence.cjs:9` | discovery真实Remotes/Gateway/event pump/catalog/tree，送达前有行、后无行；JSON carrier仅延迟 | covered |
+| D01 | 5修订入口：菜单/hover三选确认；Cancel/Escape/外部点击选择前无Remote | `src/client.ts:433` | client-panel 中英×两入口×取消/direct/success/failure retry矩阵 | covered |
+| D02 | 5修订：直接收进不解析/压缩/写文件；成功保存后才trash | `src/client.ts:459` | distill direct no resolver/compactor；Client held response无marker，成功后marker | covered |
+| D03 | 5修订：失败不得静默收进；重试或用户明确改选直接收进 | `src/client.ts:470` | client-panel failure-direct/failure-retry；distill null/empty/nontext/throw无文件/marker | covered |
+| D04 | 5修订：文件成功而trash失败，保留文件路径与move错误，行卸载不丢回执 | `src/client.ts:475` | 新增client-panel saved-but-not-trashed，源无marker且dialog/panel路径均在；M33 | covered |
+| D05 | 5修订：Host不要求在trash，不对账、不写marker/归档/成员；拒绝purge/deferred | `src/index.ts:252` | distill pending gate/状态map/源hash/read-only断言 | covered |
+| D06 | 5修订：resolveAgent取得原对象、校验id/options/runMaintenance，compactNow自行维护 | `src/distill.ts:121` | distill bridge receiver/identity/no nested；discovery真实Basic忙碌和空范围 | covered |
+| D07 | 5修订：resolve缺失/抛错/error/错id；compact拒绝/null/空/非文本均中止 | `src/distill.ts:129` | distill resolve3种/compaction4种无产物、可重试；M23 | covered |
+| D08 | 5修订：metadata read-only handle/open/read/home/close/abort失败关闭 | `src/distill-host.ts:94` | 新增audit metadata-lifecycle各阶段原错identity和close次数；M22 | covered |
+| D09 | 5修订：Config字符串/默认空；空cwd需配置，relative/protected/symlink拒绝 | `src/index.ts:53` | distill configured/unsafe/missing；audit config默认/有效值/4非法类型；M30 | covered |
+| D10 | 5修订：解析前/返回后mkdir前复核最近父目录，mkdir后核最终目录 | `src/distill.ts:58` | distill parent replaced nested两种，home entries/source hash不变；非原子事务边界明确 | covered |
+| D11 | 5修订：UTC短id文件、wx排他/UUID不覆盖、多字段与真实摘要 | `src/distill.ts:143` | distill same-id r1/r2不同且各正文不串；字段/日期匹配；M25 | covered |
+| D12 | 5修订：写入/关闭失败拒绝并尽力清理本次残缺文件，不猜删目录 | `src/distill.ts:155` | distill partial write空目录保留；audit artifact-close无残缺产物/marker；M24/M31 | covered |
+| D13 | 5修订：同id串行跨id并发；purge/empty全局边界保持 | `src/index.ts:160` | distill a1/b/a2 barrier并行且摘要不串；host全局；M06 | covered |
+| D14 | 5修订：五分钟超时/卸载abort，迟到compactor或resolver不再写文件/收进 | `src/distill.ts:79` | distill timeout/active+queued unload；audit late-resolve先红再恢复；M32 | covered |
+| D15 | 5修订：distill started→completed/failed，模式reason；不主动记录正文/凭据 | `src/index.ts:255` | distill JSONL字段/不含Core a、LLM mode/失败阶段；任意第三方错误内容未声称可自动脱敏 | covered |
+| D16 | 5修订12-02：有compactNow优先官方；官方分支失败不得再转LLM | `src/distill.ts:100` | distill32组包含原compaction拒绝且无LLM；成功mode=compaction | covered |
+| D17 | 5修订12-02：仅缺服务时只读detached转录，默认模型LLM stream，无Agent/任务 | `src/distill-host.ts:43` | distill fallback成功 no resolver/compaction；discovery真实JSONL/Session/LlmRuntime+adapter | covered |
+| D18 | 5修订12-02：只留user/assistant text，单条4000总60000、原始surface编号、丢最早 | `src/distill-transcript.ts:20` | distill transcript过滤秘密哨兵/精确4000/4001/60000统计、输入不变 | covered |
+| D19 | 5修订12-02：LLM tools=[]；工具/非stop/流错/无finish/空/NO_REUSABLE/超限拒绝 | `src/distill-host.ts:63` | distill32组逐个错误无文件/marker，可重试；实际模型见GAP-M | covered |
+| D20 | 5修订12-02：mode/来源/provider/model/transcript统计真实显示，官方统计null | `src/client.ts:179` | client-panel中英两分支来源/20与12/截断、Markdown字段；不造0值 | covered |
+| C01 | 2、3：4slots/order/惰性React/$mount后ctx.get；原生Archive/Pin不改 | `src/client.ts:584` | smoke真实Cordis inject检查、slots/顺序；discovery Gateway slots | covered |
+| C02 | 2：Tooltip500ms，Escape同步取消timer与listener卸载 | `src/client.ts:530` | smoke pending/visible Escape、timer/listener size0 | covered |
+| C03 | 3：全局多面板倒序/标题快照→catalog→id，当前workspace名/归属 | `src/client.ts:282` | client-panel 标题优先/倒序/重命名/真实model归属移动review2 | covered |
+| C04 | 3：普通行每次render求归档交集，purgePending独立显示禁恢复 | `src/client.ts:328` | client-panel native unarchive即时隐藏、陈旧响应也隐藏、pending保留 | covered |
+| C05 | 3：写发起票据与empty边界；旧响应不upsert/remove/clear，重拉 | `src/client-store.ts:28` | client-panel两入口×delete/empty逆序；review2 delayed empty新b仍在；M26 | covered |
+| C06 | 3：读取token/owner current丢陈旧响应，期间已接受写入重放 | `src/client-store.ts:61` | 新增audit store-reads纯读逆序/卸载/写重放；M27 | covered |
+| C07 | 3：Workspace只读follow首帧/replaceArchivePin，迟到帧重读，流/订阅清理 | `src/workspace-sync.ts:76` | review2真实model live/none/late与stale baseline，activeReads/listener归零，无二次业务写 | covered |
+| C08 | 3：操作失败/部分提交重读两投影但保留原错；加载错误不装空态 | `src/client.ts:602` | client-panel RemoteResult/throw各方法、partial projection failure、loadFailed | covered |
+| C09 | 3：删除/empty内联确认Cancel/Escape；防重复、busy与双语错误 | `src/client.ts:202` | client-panel 每种动作先无RPC、重复一次、失败可重试 | covered |
+| C10 | 5.1：完整opaque sessionId尾12展示，title/aria全文；clipboard全文 | `src/client.ts:220` | client-panel短/长/im-link多冒号写入精确ids数组；M28 | covered |
+| C11 | 5.1：clipboard缺失/同步异步失败可读原因，readonly全文focus/select | `src/client.ts:245` | client-panel6种缺失/失败×两语言、focus/select和重试关闭fallback | covered |
+| C12 | 5.1：成功1.5秒反馈、重复timer替换、行/面板卸载及迟到完成清理 | `src/client.ts:231` | client-panel exact1500/timer数/迟到无updates；新增行移除，renderer真清理；M29 | covered |
+| C13 | 0.5、2、3：locale双语键与placeholder一致，单源即时切换，theme token | `src/client-copy.ts:5` | smoke字典与JSON相同；audit config键/placeholder集合精确一致；M34 | covered |
+| L01 | 4日志：stat/source反推home JSONL六字段/ISO/reason null；list无操作日志 | `src/operation-log.ts:10` | operation-log rowsAt精确keys/ISO、empty null、错误换行；ghost/source定位 | covered |
+| L02 | 4日志：O_APPEND、0700新目录/0600文件收紧、不截断、拒symlink非普通 | `src/operation-log.ts:60` | operation-log mode/旧bytes保持/symlink目标不变、跨进程280行完整 | covered |
+| L03 | 日志轮转：严格超4MiB下一追加才轮转，KEEP3逆序淘汰并记轮转 | `src/operation-log.ts:92` | operation-log exactly4MiB不转/下一次转/三档逐行核对；M19/M20 | covered |
+| L04 | 日志轮转：guard忙有界等待降级、不抢残留；并发/旧fd迟写档案不丢行 | `src/operation-log.ts:98` | operation-log guard忙/两child四writer280行精确、旧句柄late落.1 | covered |
+| L05 | 4日志：定位/追加/轮转/close/降级logger失败不改主成功或原异常 | `src/operation-log.ts:56` | operation-log阻塞目录+fallback同时throw、原错===、队列恢复/轮转后创建失败；M21 | covered |
+| L06 | 4日志：阶段按实际动作，锁失败不报locked/unlocked；projection/removed仅warning | `src/index.ts:273` | operation-log成功stage精确数组、9失败点、deferred日志精确序列；M07-M10 | covered |
+| F01 | 全期文档：当前PLAN/DETAIL版本与移动协议、6Remote、source-only凭据一致 | `PLAN.md:7` | 本轮修正文档偏差D-01/D-02；audit-pack version与资源断言；历史章节标废弃不改历史验收 | covered |
+| F02 | 全期文档：双语CHANGELOG章节顺序对应，README互链、license与包一致 | `CHANGELOG_zh.md:10` | 双语headers结构检查；pack license=MIT；README双向链接；历史中文标题统一Fixed/Added/Changed | covered |
+| GAP-W | 5.2、平台兼容：Windows原生信号量/只读bin ABI/安全拒绝尚未本机执行 | `src/system-trash.ts:48` | 6 nativeWindows SKIP；跨平台preflight seam不能替代原生。人工步骤W | gap |
+| GAP-M | 5修订：真实live controller+compactNow/LLM模型端到端与摘要质量 | `scripts/distill-evidence.cjs:6` | 真实JSONL/引擎busy/no-range及LLM adapter可自动；未调用真实模型。人工步骤M | gap |
+| GAP-G | 5.1、5.2、5修订：真实桌面窄面板/焦点/回执、真实系统回收站UI/手动还原 | `scripts/client-harness.cjs:3` | hooks替身和临时home原生ABI能断言行为，但非真实React/GUI/真实.Trash。人工步骤G | gap |

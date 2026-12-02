@@ -1,6 +1,7 @@
 import { type FileHandle } from 'node:fs/promises';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { DistillResult } from './types.js';
+import { type TranscriptReader } from './distill-transcript.js';
 export interface DistillSource {
     id: SessionId;
     title: string;
@@ -26,6 +27,7 @@ export type ResolveAgent = (id: SessionId) => Promise<{
     error: unknown;
 }>;
 export interface DistillCompaction {
+    available?(): boolean;
     compactNow(agent: ManualCompactAgentContext, signal: AbortSignal): Promise<{
         summary: readonly {
             type: string;
@@ -33,11 +35,19 @@ export interface DistillCompaction {
         }[];
     } | null>;
 }
+export interface DistillLlm {
+    summarize(text: string, signal: AbortSignal): Promise<{
+        body: string;
+        provider: string;
+        model: string;
+    }>;
+}
 export type ArtifactWriter = (handle: FileHandle, content: string, signal: AbortSignal) => Promise<void>;
 export type DistillReader = (id: SessionId, signal: AbortSignal) => Promise<DistillSource>;
 export declare class DistillError extends Error {
     readonly stage: string;
-    constructor(stage: string, id: SessionId, reason: unknown);
+    readonly mode?: DistillResult["mode"] | undefined;
+    constructor(stage: string, id: SessionId, reason: unknown, mode?: DistillResult["mode"] | undefined);
 }
 /** Abort waiting even for a defective injected service; consume late rejection. */
 export declare function abortable<T>(job: Promise<T>, signal: AbortSignal): Promise<T>;
@@ -49,8 +59,10 @@ export declare class SessionDistiller {
     private readonly directory;
     private readonly timeoutMs;
     private readonly writeArtifact;
+    private readonly llm?;
+    private readonly readTranscript?;
     private readonly stop;
-    constructor(read: DistillReader, resolveAgent: ResolveAgent, compaction: DistillCompaction, directory?: string, timeoutMs?: number, writeArtifact?: ArtifactWriter);
+    constructor(read: DistillReader, resolveAgent: ResolveAgent, compaction: DistillCompaction, directory?: string, timeoutMs?: number, writeArtifact?: ArtifactWriter, llm?: DistillLlm | undefined, readTranscript?: TranscriptReader | undefined);
     dispose(): void;
     run(id: SessionId): Promise<DistillResult>;
 }

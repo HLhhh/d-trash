@@ -7,7 +7,7 @@ module.exports = async (installed, emit) => {
   const { Context } = installed('@deepseek-ai/cordis')
   const { Session } = installed('@deepseek-ai/dsh-session')
   const persistencePlugin = installed('@deepseek-ai/dsh-session-persistence-jsonl')
-  const { sessionReader, compactionServices } = await import('../dist/distill-host.js')
+  const { sessionReader, compactionServices, transcriptReader, llmService } = await import('../dist/distill-host.js')
   const { SessionDistiller } = await import('../dist/distill.js')
   const ctx = new Context()
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trash-compaction-evidence-')))
@@ -30,6 +30,7 @@ module.exports = async (installed, emit) => {
     const persistence = ctx.get('sessionPersistence')
     const base = Session.create('synthetic-source')
     const seed = Session.create(base.id, undefined, { ...base.header, cwd: root })
+    seed.append('user/message', { id: 'synthetic-user', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Synthetic verified workflow: build then test.' }] }, { surfaceOp: 'append' })
     writer = await persistence.create(seed.header)
     await writer.append(seed.snapshotEvents()); await writer.flush()
     const snapshot = await persistence.stat(seed.id)
@@ -40,6 +41,32 @@ module.exports = async (installed, emit) => {
     assert.equal('transcript' in metadata, false)
     assert.deepEqual(fs.readFileSync(snapshot.location.path), before)
     emit('distill-installed-metadata', { realJsonl: true, readOnlyHandle: true, noTranscript: true, logUnchanged: true })
+
+    const llmContext = new Context()
+    try {
+      const runtime = new (installed('@deepseek-ai/dsh-llm').LlmRuntime)(llmContext)
+      // Use the actual installed stream/adapter protocol with a synthetic adapter.
+      const { LlmAdapter } = installed('@deepseek-ai/dsh-llm')
+      class StubAdapter extends LlmAdapter {
+        async *stream(options) {
+          assert.deepEqual(options.tools, []); assert.match(options.messages[0].content[0].text, /Synthetic verified workflow/)
+          yield { type: 'text-delta', index: 0, text: '## Synthetic LLM summary' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }
+      }
+      runtime.registerAdapter(['synthetic'], new StubAdapter())
+      llmContext.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'synthetic', model: 'stub' }) })
+      const fallback = new SessionDistiller(reader, () => { assert.fail('No resolve') }, compactionServices(llmContext).compaction,
+        '', 300000, undefined, llmService(llmContext), transcriptReader(() => persistence))
+      try {
+        const result = await fallback.run(seed.id)
+        assert.equal(result.mode, 'llm'); assert.equal(result.transcript.originalMessages, 1)
+        assert.match(fs.readFileSync(result.path, 'utf8'), /Synthetic LLM summary/)
+        assert.deepEqual(fs.readFileSync(snapshot.location.path), before)
+        emit('distill-installed-llm-protocol', { realLlmRuntime: true, realJsonl: true, detachedTranscript: true, logUnchanged: true,
+          adapter: 'synthetic substitute', mode: result.mode, modelCalled: false })
+      } finally { fallback.dispose() }
+    } finally { await llmContext.fiber.dispose() }
 
     // Controller and compaction are explicit seams, not a live profile Agent.
     let calls = 0, maintenance = 0

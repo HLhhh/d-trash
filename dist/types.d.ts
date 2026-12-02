@@ -24,5 +24,18 @@ export interface TrashRecord {
 export interface DistillResult {
     path: string;
     summary: string;
-    mode: 'compaction';
+    mode: 'compaction' | 'llm';
+    provider?: string;
+    model?: string;
+    /** null: official compaction owns its input; plugin did not filter a transcript. */
+    transcript: TranscriptStats | null;
+}
+export interface TranscriptStats {
+    originalMessages: number;
+    textMessages: number;
+    retainedMessages: number;
+    omittedOldest: number;
+    truncatedMessages: number;
+    truncated: boolean;
+    inputChars: number;
 }

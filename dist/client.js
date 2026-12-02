@@ -55,10 +55,16 @@
       distillAndTrash: "Distill and move to trash",
       trashDirect: "Move directly",
       distillTrashAnyway: "Still move directly",
-      distillRunning: "Compacting context and saving Markdown\u2026",
+      distillRunning: "Distilling and saving Markdown\u2026",
       distillFailed: "Distillation failed. The session was not moved to trash. Retry or choose to move directly: {reason}",
       distillFileHint: "Saved Markdown path",
-      distillSaved: "Saved Markdown files"
+      distillSaved: "Saved Markdown files",
+      distillModeLlm: "Source: plugin LLM summary (filtered transcript)",
+      distillModeCompaction: "Source: DSH context compaction",
+      distillStats: "Messages: {original} original / {retained} retained \xB7 Truncated: {truncated}",
+      distillStatsHost: "Transcript statistics: managed by DSH compaction",
+      distillYes: "yes",
+      distillNo: "no"
     }
   };
 
@@ -108,10 +114,16 @@
       distillAndTrash: "\u63D0\u70BC\u5E76\u6536\u8FDB",
       trashDirect: "\u76F4\u63A5\u6536\u8FDB",
       distillTrashAnyway: "\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB",
-      distillRunning: "\u6B63\u5728\u538B\u7F29\u4E0A\u4E0B\u6587\u5E76\u4FDD\u5B58 Markdown\u2026",
+      distillRunning: "\u6B63\u5728\u63D0\u70BC\u5E76\u4FDD\u5B58 Markdown\u2026",
       distillFailed: "\u63D0\u70BC\u5931\u8D25\uFF0C\u4F1A\u8BDD\u672A\u6536\u8FDB\u56DE\u6536\u7AD9\u3002\u53EF\u91CD\u8BD5\u6216\u9009\u62E9\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB\uFF1A{reason}",
       distillFileHint: "\u5DF2\u4FDD\u5B58\u7684 Markdown \u8DEF\u5F84",
-      distillSaved: "\u5DF2\u4FDD\u5B58\u7684 Markdown \u6587\u4EF6"
+      distillSaved: "\u5DF2\u4FDD\u5B58\u7684 Markdown \u6587\u4EF6",
+      distillModeLlm: "\u6765\u6E90\uFF1A\u63D2\u4EF6 LLM \u6458\u8981\uFF08\u5DF2\u7B5B\u9009\u8F6C\u5F55\uFF09",
+      distillModeCompaction: "\u6765\u6E90\uFF1ADSH \u4E0A\u4E0B\u6587\u538B\u7F29",
+      distillStats: "\u6D88\u606F\uFF1A\u539F\u59CB {original} / \u4FDD\u7559 {retained} \xB7 \u622A\u65AD\uFF1A{truncated}",
+      distillStatsHost: "\u8F6C\u5F55\u7EDF\u8BA1\uFF1A\u7531 DSH \u538B\u7F29\u7BA1\u7406",
+      distillYes: "\u662F",
+      distillNo: "\u5426"
     }
   };
 
@@ -357,6 +369,19 @@
         const h = React.createElement;
         let savedFiles = [];
         const savedListeners = /* @__PURE__ */ new Set();
+        function DistillReceipt({ result, t }) {
+          const stats = result.transcript;
+          return h(
+            "span",
+            null,
+            t(result.mode === "llm" ? "distillModeLlm" : "distillModeCompaction"),
+            stats ? ` \xB7 ${t("distillStats", {
+              original: String(stats.originalMessages),
+              retained: String(stats.retainedMessages),
+              truncated: t(stats.truncated ? "distillYes" : "distillNo")
+            })}` : ` \xB7 ${t("distillStatsHost")}`
+          );
+        }
         function TrashIcon({ size = 14 } = {}) {
           return h(
             "svg",
@@ -645,6 +670,7 @@
                   "label",
                   { key: artifact.path },
                   artifact.sessionId,
+                  h("p", null, h(DistillReceipt, { result: artifact, t })),
                   h("input", {
                     readOnly: true,
                     value: artifact.path,
@@ -835,7 +861,7 @@
             h("p", null, t("distillConfirm")),
             pending && h("p", { role: "status" }, t(phase === "distilling" ? "distillRunning" : "moving")),
             error62 && h("p", { role: "alert", className: "trash-error" }, t(phase === "failed" ? "distillFailed" : "moveFailed", { reason: error62 })),
-            result && h("label", null, t("distillFileHint"), h("input", {
+            result && h("label", null, h(DistillReceipt, { result, t }), h("p", null, t("distillFileHint")), h("input", {
               readOnly: true,
               value: result.path,
               "aria-label": t("distillFileHint"),
@@ -1033,7 +1059,7 @@
             };
             const distillSession = async (id) => {
               const result = unwrap(await trash.distillSession(id));
-              savedFiles = [...savedFiles, { sessionId: id, path: result.path }];
+              savedFiles = [...savedFiles, { ...result, sessionId: id }];
               for (const notify of savedListeners) notify();
               return result;
             };
@@ -20943,7 +20969,18 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
   var d_trash_trash_distillSession_result$schema = () => d_trash_trash_distillSession_result$schema$value ??= external_exports.object({
     "path": external_exports.string(),
     "summary": external_exports.string(),
-    "mode": external_exports.literal("compaction")
+    "mode": external_exports.union([external_exports.literal("compaction"), external_exports.literal("llm")]),
+    "provider": external_exports.union([external_exports.undefined(), external_exports.string()]).optional(),
+    "model": external_exports.union([external_exports.undefined(), external_exports.string()]).optional(),
+    "transcript": external_exports.union([external_exports.literal(null), external_exports.object({
+      "originalMessages": external_exports.number(),
+      "textMessages": external_exports.number(),
+      "retainedMessages": external_exports.number(),
+      "omittedOldest": external_exports.number(),
+      "truncatedMessages": external_exports.number(),
+      "truncated": external_exports.boolean(),
+      "inputChars": external_exports.number()
+    })]).describe("null: official compaction owns its input; plugin did not filter a transcript.")
   });
   var d_trash_trash_emptyTrash_result$schema$value;
   var d_trash_trash_emptyTrash_result$schema = () => d_trash_trash_emptyTrash_result$schema$value ??= external_exports.number();
@@ -21003,9 +21040,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           mode: "strict",
           typeSymbol: "d-trash/types#DistillResult",
           create: d_trash_trash_distillSession_result$schema,
-          jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "const": "compaction" } }, "required": ["path", "summary", "mode"], "additionalProperties": true }
+          jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "enum": ["compaction", "llm"] }, "provider": { "type": "string" }, "model": { "type": "string" }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }], "description": "null: official compaction owns its input; plugin did not filter a transcript." } }, "required": ["path", "summary", "mode", "transcript"], "additionalProperties": true }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 248, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 252, "column": 9 }
       },
       "trash/emptyTrash": {
         service: "trash",
@@ -21018,7 +21055,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_emptyTrash_result$schema,
           jsonSchema: { "type": "number" }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 223, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 227, "column": 9 }
       },
       "trash/listTrash": {
         service: "trash",
@@ -21031,7 +21068,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_listTrash_result$schema,
           jsonSchemaError: "typert tool schema: unsupported selected tuple type"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 423, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 427, "column": 9 }
       },
       "trash/removeFromTrash": {
         service: "trash",
@@ -21061,7 +21098,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_removeFromTrash_result$schema,
           jsonSchema: { "type": "boolean" }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 214, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 218, "column": 9 }
       },
       "trash/restoreSession": {
         service: "trash",
@@ -21091,7 +21128,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_restoreSession_result$schema,
           jsonSchemaError: "typert tool schema: unsupported void value"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 187, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 191, "column": 9 }
       },
       "trash/trashSession": {
         service: "trash",
@@ -21121,7 +21158,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_trashSession_result$schema,
           jsonSchemaError: "typert tool schema: unsupported void value"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 155, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 159, "column": 9 }
       }
     }
   }, external_exports);

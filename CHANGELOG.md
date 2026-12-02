@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Distill before moving now works without a loaded compaction service by summarizing a filtered, bounded user/assistant transcript with the default DSH LLM model. Official compaction remains preferred; source mode and compression counts are visible in Markdown and file receipts. Empty input, failed/incomplete output and no reusable content stop without moving or inventing files. Synthetic failure/compression regressions and installed rc.5 discovery with a read-only desktop-profile probe use LLM substitutes; real-model and GUI acceptance remain pending.
+
+
+- Trash lifecycle and retry guarantees now have a plan-to-code-to-assertion audit in TESTPLAN.md, with isolated mutation checks and regressions for stale reads, row cleanup, native handle closure, legacy receipts and distillation failures. Current protocol/version wording is corrected; real-model, GUI and Windows native acceptance remain separate.
+
 ## [0.3.1] - 2026-12-01
 
 macOS can move sessions to Trash on systems where ~/.Trash is writable but not readable, and distillation was rebuilt: it is now offered before a session moves to Trash and uses DSH context compaction instead of a separate agent run.

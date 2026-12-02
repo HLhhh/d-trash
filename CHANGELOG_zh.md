@@ -9,6 +9,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 收进前提炼现在可在未加载 compaction 服务时，使用 DSH 默认 LLM 模型总结已筛选且有长度上限的 user/assistant 转录。仍优先官方压缩；Markdown 与文件回执显示来源和压缩统计。空输入、失败/不完整输出及无可复用内容均中止，不收进、不伪造文件。合成失败/转录回归及安装版 rc.5 的 desktop profile 只读探针使用 LLM 替身；真实模型与 GUI 验收仍待进行。
+
+
+- 回收站生命周期与重试保证现有 TESTPLAN.md 的计划→代码→断言审计，并补隔离变异验证，以及陈旧读取、行卸载、原生句柄关闭、旧凭据和提炼失败回归。修正当前协议与版本说明；真实模型、GUI 与 Windows 原生验收仍单独保留。
+
 ## [0.3.1] - 2026-12-01
 
 在 ~/.Trash 可写但不可读的 macOS 上也能把会话移入废纸篓；提炼重做——改为收进回收站前的可选项，并改用 DSH 上下文压缩，不再单独跑一个 agent。
@@ -50,13 +57,13 @@ Windows 原生移动在拿到可证明的「只回收」契约前保持禁用；
 Windows 支持、DSH 长期加载会话的排队删除、审计日志轮转、Client 清理通知（解决删除后又出现在「未分组」），
 以及 DSH 0.2.2-rc.2 兼容。
 
-### 修复
+### Fixed
 
 - 物理删除与幽灵记录清理成功后，在删 marker 之后 best-effort 发出公开的 `api-session/removed(sessionId)` 事件，清掉仍驻留在 Client catalog 中的陈旧行——否则它会在「未分组」重新出现。删除失败、排队、仅恢复暂存日志都不发；监听器抛错只记 `removed/warning`，不改变删除结果与清空成功数。新增 14 项合成临时 home 边界回归，以及安装版 rc.5 的 Host Gateway → Client 事件泵/catalog → Workspace 侧栏树复现（送达前该行仍在，送达后消失）。通知仍是不重放的 best effort。
 - 锁忙错误带固定前缀 `[D_TRASH_SESSION_LOCK_BUSY] `；下面的排队删除取代了早先「手动重启重试、把 busy 计为失败」的做法。审计中的 `unlocked` 只在真正取到租约且成功释放后才记录，并补了真实租约/审计回归与精确前缀的 Client 回归。
 - 删除/清空现在能清理「marker 还在、日志已不存在」的幽灵记录：首次 `stat` 明确返回 `undefined` 且 marker/归档门禁成立时，跳过日志删除、记 `logs-absent`、detach 当前归属、取消归档、删 marker、用已校验的 home 尝试清投影缓存。`stat` 抛错（含 I/O 故障）、快照不可靠、后续持锁复核才发现缺失，仍然拒绝清理。既有 purge 凭据的校验与恢复保持不变。新增幽灵记录、拒绝、交错与恢复回归（Node 与安装版 Electron）。
 
-### 新增
+### Added
 
 - 锁忙会话的排队删除：marker 上私有 `deferredAt`、固定前缀 `[D_TRASH_DEFERRED] ` 的排队确认、中英双语「待删除」状态，以及「恢复」只取消排队并保留普通回收站状态。Host 启动时的后台维护会带着既有门禁与写租约重试；仍忙则保留到下次启动，服务未就绪按退避重试，purge 凭据与排队彼此独立。审计新增 `deferred` 与 `startup`；清空区分为已删除、失败、排队三个数。
 - 审计日志按大小轮转：固定 4 MiB / 保留三份、写轮转记录、文件安全校验、失败仅降级 logger。
@@ -64,14 +71,14 @@ Windows 支持、DSH 长期加载会话的排队删除、审计日志轮转、Cl
 - Windows 共享冲突有界重试：每次重试都复核身份与归档门禁并保留可重试凭据；另加平台测试的明确跳过项与跨平台 discovery 启动器。
 - rc.2 / rc.5 的打包 API 与隔离构建/测试兼容矩阵、官方租约互通探针，以及 Windows 自检说明。
 
-### 变更
+### Changed
 
 - DSH peer 下限改为 `^0.2.2-rc.2`；开发依赖仍锁 rc.5。不声称 rc.2 桌面 GUI 或 Windows 原生验收。
 - 定位与审计日志不再依赖锁文件；POSIX 删除仍要求既有的官方 flock inode，Windows 从不加载该 addon。
 
 ## [0.1.0] - 2026-11-22
 
-### 新增
+### Added
 
 - Host 侧回收站 marker、原生归档集成、恢复、读取对账与操作串行化（第 1 期）。
 - 会话右键菜单与 hover 动作、生成的 Typert Remote 集成、中英双语 UI（第 2 期）。
@@ -81,7 +88,7 @@ Windows 支持、DSH 长期加载会话的排队删除、审计日志轮转、Cl
 - Host/Client、文件系统、恢复、审计日志与安装版运行时 discovery 的隔离回归。
 - MIT 许可、双语安装与使用文档、公开仓库元数据，以及随仓库分发的 `dist/` 构建产物。
 
-### 变更
+### Changed
 
 - 用 `d-trash` 取代本地占位包名；Client 注册与测试夹具改为从 manifest 或生成的 contribution 推导包身份。
 - 改用 caret peer 区间，同时保持开发依赖精确锁定；DSH 0.2.2-rc.5 仍是已验证边界。

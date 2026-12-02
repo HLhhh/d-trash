@@ -79,7 +79,7 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     assert.equal(find(panelTree, x => x.props.className === 'trash-distill'), undefined)
     panelView.unmount()
     for (const slot of ['trash-menu', 'trash-action']) {
-      for (const choice of ['cancel', 'escape', 'outside', 'direct', 'success', 'failure-direct', 'failure-retry']) {
+      for (const choice of ['cancel', 'escape', 'outside', 'direct', 'success', 'llm-success', 'failure-direct', 'failure-retry']) {
         const id = `${language}-${slot}-${choice}`
         const action = mount(entries.get(slot), { sessionId: id, useMenuOpenState: () => [true, () => {}] })
         let unmounted = false
@@ -134,6 +134,11 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
             const input = find(receipts.render(), x => x.type === 'input' && x.props.value === `/synthetic/${id}-distill.md`)
             assert.ok(input, 'the file receipt survives successful move and row unmount')
             assert.equal(input.props.readOnly, true)
+            assert.ok(text(receipts.render()).includes(t(choice === 'llm-success' ? 'distillModeLlm' : 'distillModeCompaction')))
+            if (choice === 'llm-success') {
+              assert.ok(text(receipts.render()).includes('20')); assert.ok(text(receipts.render()).includes('12'))
+              assert.ok(text(receipts.render()).includes(t('distillYes')))
+            } else assert.ok(text(receipts.render()).includes(t('distillStatsHost')))
             let selected = false; input.props.onFocus({ currentTarget: { select() { selected = true } } }); assert.equal(selected, true)
             receipts.unmount()
           }
@@ -178,6 +183,23 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     held.get('unmounted-distill')({ ok: true, value: { path: '/synthetic/unmounted-core.md', summary: 'Saved', mode: 'compaction' } }); await tick()
     assert.equal(records.has('unmounted-distill'), false); assert.equal(gone.lateUpdates, 0)
   } finally { hostRemote.distillSession = realDistill }
+  // A saved artifact is still reviewable when the following archive/marker write fails.
+  const moveBeforeFileFailure = hostRemote.trashSession
+  hostRemote.trashSession = async () => ({ ok: false, error: { message: 'archive after saved file denied' } })
+  try {
+    const id = 'saved-but-not-trashed'
+    const chooser = mount(entries.get('trash-action'), { sessionId: id })
+    find(chooser.render(), x => x.type === 'button').props.onClick()
+    button(chooser.render(), copy.en.distillAndTrash).props.onClick(); await tick()
+    const tree = chooser.render()
+    assertAlert(tree, /Could not move.*archive after saved file denied/)
+    assert.equal(records.has(id), false)
+    assert.equal(find(tree, x => x.type === 'input').props.value, `/synthetic/${id}-distill.md`)
+    chooser.unmount()
+    const receipts = setup(); receipts.render(); await tick()
+    assert.ok(find(receipts.render(), x => x.type === 'input' && x.props.value === `/synthetic/${id}-distill.md`))
+    receipts.unmount()
+  } finally { hostRemote.trashSession = moveBeforeFileFailure }
   console.log('PASS: bilingual move confirmation, cancel/Escape/outside, direct, distill success, explicit fallback/retry; no panel distill button or agent selector')
 
   records.clear()
@@ -426,6 +448,12 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
   assert.equal(find(copyRow(ids[2]), node => node.type === 'input'), undefined, 'retry success closes fallback')
   copyButton(ids[2]).props.onClick(); await tick()
   assert.equal(timers.size, 1, 'repeat copy replaces its previous timer')
+  // Removing a row while its panel stays mounted must dispose its feedback timer.
+  const copiedRowRestore = row(view.render(), 'Copy row 2')
+  button(copiedRowRestore, copy.en.restore).props.onClick(); await tick(); view.render()
+  assert.equal(timers.size, 0, 'row removal clears its feedback timer without panel unmount')
+  assert.equal(find(view.render(), x => x.type === 'code' && x.props.title === ids[2]), undefined)
+  seed(ids[2], { titleSnapshot: 'Copy row 2' })
   view.unmount()
   assert.equal(timers.size, 0, 'panel unmount clears row feedback timers')
   assert.equal(view.lateUpdates, 0)

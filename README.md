@@ -19,7 +19,7 @@ Long session histories make the sidebar hard to navigate. Native archiving hides
 - **Move to system trash** after confirmation; move the whole local session log directory to macOS Trash, then clean necessary registry records. Windows native moves currently refuse safely and retain the source and retry receipt.
 - **Queue busy sessions** for automatic system-trash move retries after restarting DSH; Restore cancels the queue.
 - **Empty Trash** across workspaces, with separate moved, queued, and failed counts.
-- **Distill before moving**: optionally use DSH context compaction to save the session core as Markdown, then move it to Trash.
+- **Distill before moving**: save Markdown with DSH context compaction, or a filtered-transcript LLM summary when compaction is unavailable, then move to Trash.
 - **Audit operations** in a local JSONL log, with stages and failure reasons.
 
 The global panel lists sessions newest first, with titles, current workspaces, and English/Chinese UI text.
@@ -63,9 +63,9 @@ Deletion requires inline confirmation; Cancel or Escape dismisses it. A queued s
 
 Click **Move to Trash** in the session menu or hover action. The dialog asks **“Distill the core of this session first?”** with **Distill and move to trash / Move directly / Cancel**. Escape or clicking outside cancels before execution. Move directly uses the existing archive/marker operation without compaction. There is no Distill button or agent selector in the Trash panel.
 
-Distillation resolves the session's own live agent and uses DSH context compaction with its existing model and policy. It saves this run's text summary as Markdown **before** moving the session to Trash. DSH may load the session and writes its normal compaction lifecycle, summary and surface replacement; the plugin makes no other session changes before moving. It sends no extra transcript prompt and creates no separate task session.
+Distillation uses DSH context compaction when available, resolving the source live agent and preserving the host's model/policy and normal compaction writes. If compaction is unavailable, the plugin reads the session without loading an Agent and asks DSH's LLM service using the current default model to summarize a filtered transcript: only user/assistant text, at most 4000 characters per message and 60000 overall, dropping oldest messages with an explicit notice. Tools, attachments and system content are excluded. Empty input, failed/incomplete output and NO_REUSABLE_CONTENT stop the flow. No separate task session is created. Markdown must be saved successfully **before** moving to Trash.
 
-The Markdown contains session ID/title/time, generation time and the session core. Default output: **`<source session cwd>/d-trash-distill/<date>-<shortid>-distill.md`** (UTC date); repeated names gain a unique suffix. Progress appears in the dialog. Missing services, busy/no useful range, model/resolve failures, timeout or file errors explicitly stop the flow. Retry, Cancel, or choose **Still move directly**; failures never silently move the session or create a placeholder summary. A saved file remains if the later move fails, and its path appears with that error. Saved files also remain listed at the top of the Trash panel until the Client reloads; select a path to copy it.
+The Markdown contains session ID/title/time, generation time, source mode, provider/model, transcript statistics and the session core. File receipts display the source and original/retained message counts with truncation status; official compaction owns its input statistics. Default output: **`<source session cwd>/d-trash-distill/<date>-<shortid>-distill.md`** (UTC date); repeated names gain a unique suffix. Progress appears in the dialog. Missing services, busy/no useful range, model/resolve failures, timeout or file errors explicitly stop the flow. Retry, Cancel, or choose **Still move directly**; failures never silently move the session or create a placeholder summary. A saved file remains if the later move fails, and its path appears with that error. Saved files also remain listed at the top of the Trash panel until the Client reloads; select a path to copy it.
 
 | Host config | Default | Meaning |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ The Markdown contains session ID/title/time, generation time and the session cor
 
 Output parents are checked before resolving/compacting, after compaction and before directory creation; the final directory is checked afterward. Rejected directories are never guessed at or deleted. These checks are not an atomic filesystem transaction against arbitrary concurrent renames. Tasks time out after five minutes and receive cancellation on Host unload; the shared source agent is not destroyed. A failed file write does not roll back DSH's own compaction records. Review generated content before reuse.
 
-Installed rc.5 signatures and synthetic regressions were verified with injected compaction/resolution, real JSONL metadata reads, and the actual backend's busy/no-range gates. No real model, live-controller end-to-end, Desktop GUI or Windows acceptance was performed. The new compaction contract was checked on rc.5; this does not extend the existing rc.2/rc.5 compatibility boundary. See [technical details and manual acceptance](./docs/DETAIL.md#p53-manual-acceptance).
+Installed rc.5 discovery verifies real JSONL/transcript reads and the LLM stream protocol with a substitute adapter. A read-only desktop-profile probe confirms the missing compaction branch reaches the production fallback using an injected stream, without calling a real model or changing profile files. Bilingual isolated regressions cover failure, retry and source/statistics receipts. Real-model quality, full GUI and Windows acceptance remain pending; the rc.2/rc.5 compatibility boundary is unchanged. See [technical details and manual acceptance](./docs/DETAIL.md#p53-manual-acceptance).
 
 ## How it works
 

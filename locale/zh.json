@@ -43,9 +43,15 @@
     "distillAndTrash": "提炼并收进",
     "trashDirect": "直接收进",
     "distillTrashAnyway": "仍然直接收进",
-    "distillRunning": "正在压缩上下文并保存 Markdown…",
+    "distillRunning": "正在提炼并保存 Markdown…",
     "distillFailed": "提炼失败，会话未收进回收站。可重试或选择仍然直接收进：{reason}",
     "distillFileHint": "已保存的 Markdown 路径",
-    "distillSaved": "已保存的 Markdown 文件"
+    "distillSaved": "已保存的 Markdown 文件",
+    "distillModeLlm": "来源：插件 LLM 摘要（已筛选转录）",
+    "distillModeCompaction": "来源：DSH 上下文压缩",
+    "distillStats": "消息：原始 {original} / 保留 {retained} · 截断：{truncated}",
+    "distillStatsHost": "转录统计：由 DSH 压缩管理",
+    "distillYes": "是",
+    "distillNo": "否"
   }
 }

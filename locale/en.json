@@ -43,9 +43,15 @@
     "distillAndTrash": "Distill and move to trash",
     "trashDirect": "Move directly",
     "distillTrashAnyway": "Still move directly",
-    "distillRunning": "Compacting context and saving Markdown…",
+    "distillRunning": "Distilling and saving Markdown…",
     "distillFailed": "Distillation failed. The session was not moved to trash. Retry or choose to move directly: {reason}",
     "distillFileHint": "Saved Markdown path",
-    "distillSaved": "Saved Markdown files"
+    "distillSaved": "Saved Markdown files",
+    "distillModeLlm": "Source: plugin LLM summary (filtered transcript)",
+    "distillModeCompaction": "Source: DSH context compaction",
+    "distillStats": "Messages: {original} original / {retained} retained · Truncated: {truncated}",
+    "distillStatsHost": "Transcript statistics: managed by DSH compaction",
+    "distillYes": "yes",
+    "distillNo": "no"
   }
 }

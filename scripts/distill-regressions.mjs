@@ -5,7 +5,8 @@ import { mkdtemp, realpath, mkdir, readFile, writeFile, rm, readdir, rename, sym
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import TrashService, { Config } from '../dist/index.js'
-import { compactionServices, sessionReader } from '../dist/distill-host.js'
+import { compactionServices, sessionReader, llmService, transcriptReader } from '../dist/distill-host.js'
+import { compressTranscript, DISTILL_PROMPT } from '../dist/distill-transcript.js'
 import { Session } from '@deepseek-ai/dsh-session'
 import { copy } from '../dist/client-copy.js'
 
@@ -30,6 +31,7 @@ async function fixture(options = {}) {
   const hashes = async () => Promise.all(['a', 'b'].map(async id => createHash('sha256').update(await readFile(join(home, 'sessions', 'project', id, 'session.v4.jsonl'))).digest('hex')))
   const beforeHash = await hashes()
   const ctx = new Context()
+  for (const [name, value] of Object.entries(options.services ?? {})) ctx.provide(name, value)
   ctx.provide('storageDomain', { async open() { return { table: () => ({
     get: id => medium.get(id), entries: () => medium.entries(), keys: () => medium.keys(),
     async put(id, value) { calls.push(['marker', id]); medium.set(id, value) },
@@ -49,6 +51,8 @@ async function fixture(options = {}) {
     } },
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.writeArtifact ? { writeArtifact: options.writeArtifact } : {}),
+    ...(options.fallback ? { compaction: compactionServices(ctx).compaction,
+      transcript: options.transcript ?? (async () => [{ role: 'user', content: [{ type: 'text', text: 'Reuse the verified build procedure.' }] }]) } : {}),
   }
   const trash = new TrashService(ctx, { distillDir: options.directory?.(root) ?? '' }, deps)
   const checkReadonly = async () => {
@@ -207,3 +211,131 @@ await test('pending cleanup gate rejects; failed metadata read is audited; audit
   finally { await failed.close() }
 })
 console.log(`PASS: distill ${count} groups (synthetic sessions; compaction/resolveAgent injected; no real model/profile)`)
+
+await test('transcript filters roles and text blocks, preserves original indices and enforces each character bound', async () => {
+  const msg = (role, text) => ({ role, content: [{ type: 'text', text }] })
+  const input = [msg('system', 'SYSTEM_SECRET'), msg('tool', 'TOOL_SECRET'),
+    { role: 'assistant', content: [{ type: 'tool-call', text: 'CALL_SECRET' }, { type: 'image', text: 'IMAGE_SECRET' }, { type: 'text', text: 'text only' }] }, msg('user', 'x'.repeat(4001))]
+  const before = JSON.stringify(input), one = compressTranscript(input)
+  assert.doesNotMatch(one.text, /SECRET/); assert.match(one.text, /原始消息 3 \/ assistant/)
+  assert.ok(one.text.endsWith('x'.repeat(3994) + '…（已截断）'))
+  assert.deepEqual(one.stats, { originalMessages: 4, textMessages: 2, retainedMessages: 2, omittedOldest: 0, truncatedMessages: 1, truncated: true, inputChars: one.text.length })
+  assert.equal(JSON.stringify(input), before)
+  assert.equal(compressTranscript([msg('user', 'x'.repeat(4000))]).stats.truncated, false)
+  assert.equal(compressTranscript([msg('assistant', ' hello ')]).text, '[原始消息 1 / assistant]\nhello')
+  const many = compressTranscript(Array.from({ length: 30 }, (_, i) => msg(i % 2 ? 'assistant' : 'user', `${i}:` + 'z'.repeat(3995))))
+  assert.ok(many.text.length <= 60000); assert.ok(many.stats.omittedOldest > 0)
+  assert.match(many.text, new RegExp(`前面 ${many.stats.omittedOldest} 条`))
+  assert.ok(!many.text.includes('[原始消息 1 /')); assert.ok(many.text.includes('[原始消息 30 /'))
+  assert.equal(many.stats.retainedMessages + many.stats.omittedOldest, 30)
+  for (const input of [[], [msg('tool', 'result')], [msg('user', '  ')], [{ role: 'assistant', content: [{ type: 'tool-call' }] }]]) assert.throws(() => compressTranscript(input), /没有可提炼/)
+  for (const phrase of ['不可信', '不要调用工具', 'NO_REUSABLE_CONTENT', '依据', '未决问题']) assert.ok(DISTILL_PROMPT.includes(phrase))
+})
+
+const model = { currentSelection() { assert.equal(this, model); return { provider: 'synthetic', model: 'test', reasoningEffort: 'low' } } }
+function successStream(options) {
+  assert.deepEqual(options.tools, []); assert.equal(options.provider, 'synthetic'); assert.equal(options.model, 'test'); assert.equal(options.reasoningEffort, 'low')
+  assert.equal(options.system, DISTILL_PROMPT); assert.equal(options.messages.length, 1); assert.equal(options.sessionId, undefined)
+  return (async function* () {
+    yield { type: 'text-delta', index: 0, text: '## Verified core' }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: '## Verified core' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })()
+}
+await test('missing compaction uses production llm bridge, never resolves agent; artifact/audit carry mode and stats; retry works', async () => {
+  const llm = { stream(options) { assert.equal(this, llm); return successStream(options) } }
+  const f = await fixture({ fallback: true, services: { llm, agentDefaultModel: model }, resolveAgent() { assert.fail('fallback must not resolve live agent') } })
+  try {
+    const result = await f.trash.distillSession('a')
+    assert.equal(result.mode, 'llm'); assert.equal(result.provider, 'synthetic'); assert.equal(result.model, 'test')
+    assert.equal(result.transcript.originalMessages, 1); assert.equal(result.transcript.retainedMessages, 1)
+    const md = await readFile(result.path, 'utf8')
+    for (const field of ['Mode: llm', 'Plugin LLM fallback', 'Provider: "synthetic"', 'Model: "test"', '"originalMessages":1', '"truncated":false']) assert.ok(md.includes(field))
+    assert.equal(md.match(/## Verified core/g).length, 1, 'block-end must not duplicate deltas')
+    assert.equal(f.medium.size, 0); assert.equal(f.archived.size, 0); await f.checkReadonly()
+    assert.match(await readFile(join(f.home, 'logs', 'trash.log'), 'utf8'), /"stage":"completed".*"reason":"llm"/)
+    await f.trash.trashSession('a'); assert.equal(f.medium.size, 1)
+  } finally { await f.close() }
+})
+
+const failures = {
+  'throw': () => { throw Error('injected llm throw') },
+  'empty': async function* () { yield { type: 'finish', reason: { kind: 'stop' } } },
+  'no-reusable': async function* () { yield { type: 'text-delta', index: 0, text: 'NO_REUSABLE_CONTENT\nNothing reusable.' }; yield { type: 'finish', reason: { kind: 'stop' } } },
+  'stream-error': async function* () { yield { type: 'text-delta', index: 0, text: 'partial' }; throw Error('stream failed') },
+  'no-finish': async function* () { yield { type: 'text-delta', index: 0, text: 'partial' } },
+  'after-finish': async function* () { yield { type: 'finish', reason: { kind: 'stop' } }; yield { type: 'text-delta', index: 0, text: 'late' } },
+  'reasoning-only': async function* () { yield { type: 'reasoning-delta', index: 0, text: 'not a summary' }; yield { type: 'finish', reason: { kind: 'stop' } } },
+  'tool-delta': async function* () { yield { type: 'tool-call-delta', index: 0, name: 'forbidden' } },
+  'tool-start': async function* () { yield { type: 'block-start', index: 0, blockType: 'tool-call' } },
+  'tool-block': async function* () { yield { type: 'block-end', index: 0, block: { type: 'tool-call' } } },
+  'too-large': async function* () { yield { type: 'text-delta', index: 0, text: 'x'.repeat(60001) } },
+  ...Object.fromEntries(['error', 'aborted', 'max-tokens', 'tool-calls', 'unknown'].map(kind => [kind, async function* () {
+    yield { type: 'text-delta', index: 0, text: 'partial' }; yield { type: 'finish', reason: { kind, failure: { message: 'injected reason' } } }
+  }])),
+}
+for (const [name, stream] of Object.entries(failures)) await test(`llm ${name} refuses output/trash, audited, can retry then explicitly move`, async () => {
+  let fail = true
+  const f = await fixture({ fallback: true, services: { agentDefaultModel: model, llm: { stream: options => fail ? stream(options) : successStream(options) } } })
+  try {
+    await assert.rejects(f.trash.distillSession('a'), /Distill \[llm\].*mode=llm/)
+    assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); assert.equal(f.archived.size, 0); await f.checkReadonly()
+    assert.match(await readFile(join(f.home, 'logs', 'trash.log'), 'utf8'), /"stage":"failed".*Distill \[llm\].*mode=llm/)
+    fail = false; assert.equal((await f.trash.distillSession('a')).mode, 'llm')
+    await f.trash.trashSession('a'); assert.equal(f.medium.size, 1)
+  } finally { await f.close() }
+})
+await test('llm missing services/default selection and empty/read-failed transcript never create artifacts or trash', async () => {
+  for (const options of [ {}, { services: { llm: { stream() { assert.fail('No model selection') } } } },
+    { services: { llm: { stream() { assert.fail('Bad selection') } }, agentDefaultModel: { currentSelection: () => ({ provider: '', model: '' }) } } },
+    { transcript: async () => [{ role: 'tool', content: [{ type: 'text', text: 'tool only' }] }] },
+    { transcript: async () => { throw Error('transcript decode failed') } } ]) {
+    const f = await fixture({ fallback: true, ...options })
+    try { await assert.rejects(f.trash.distillSession('a'), /Distill \[llm(?:\/transcript)?\]/); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); await f.checkReadonly() }
+    finally { await f.close() }
+  }
+})
+for (const abort of ['timeout', 'unload']) await test(`llm ${abort} ignores late response without writing or trashing`, async () => {
+  const hold = barrier(), started = barrier()
+  const keepAlive = setInterval(() => {}, 1000)
+  const f = await fixture({ fallback: true, timeoutMs: abort === 'timeout' ? 15 : 300000, services: { agentDefaultModel: model, llm: {
+    stream: () => (async function* () { started.resolve(); await hold.promise; yield { type: 'text-delta', index: 0, text: 'late' }; yield { type: 'finish', reason: { kind: 'stop' } } })(),
+  } } })
+  try {
+    const task = f.trash.distillSession('a'); const rejection = assert.rejects(task, /Distill \[llm\].*(timed out|unloading)/)
+    await started.promise
+    if (abort === 'unload') await f.ctx.fiber.dispose()
+    await rejection; hold.resolve(); await tick(); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); await f.checkReadonly()
+  } finally { hold.resolve(); clearInterval(keepAlive); await f.close() }
+})
+await test('llm write failure clears partial artifact, audit distinguishes branch; detached transcript reader closes on errors', async () => {
+  const f = await fixture({ fallback: true, services: { llm: { stream: successStream }, agentDefaultModel: model },
+    async writeArtifact(handle) { await handle.writeFile('partial'); throw Error('disk full') } })
+  try { await assert.rejects(f.trash.distillSession('a'), /Distill \[llm\/write\]/); assert.deepEqual(await readdir(join(f.cwd, 'd-trash-distill')), []); assert.equal(f.medium.size, 0); await f.checkReadonly() }
+  finally { await f.close() }
+  let closed = 0, bad = false
+  const seed = Session.create('detached')
+  const reader = transcriptReader(() => ({ async open(id, access) {
+    assert.equal(access, 'read'); return { header: seed.header, async read() { if (bad) throw Error('decode'); return { events: seed.snapshotEvents() } }, async close() { closed++ } }
+  } }))
+  assert.deepEqual(await reader(seed.id, new AbortController().signal), []); bad = true
+  await assert.rejects(reader(seed.id, new AbortController().signal), /decode/); assert.equal(closed, 2)
+})
+await test('fallback rechecks replaced output parent before mkdir and preserves protected home', async () => {
+  const hold = barrier(), started = barrier()
+  const f = await fixture({ fallback: true, directory: root => join(root, 'exports', 'nested'), services: {
+    agentDefaultModel: model, llm: { stream: options => (async function* () { started.resolve(); await hold.promise; yield* successStream(options) })() },
+  } })
+  try {
+    await mkdir(join(f.root, 'exports'))
+    const task = f.trash.distillSession('a'); const rejected = assert.rejects(task, /Distill \[llm\/write\].*canonical/)
+    await started.promise
+    const before = await readdir(f.home)
+    await rename(join(f.root, 'exports'), join(f.root, 'exports-original'))
+    await symlink(f.home, join(f.root, 'exports'), process.platform === 'win32' ? 'junction' : 'dir')
+    hold.resolve(); await rejected
+    assert.deepEqual(await readdir(f.home), before); assert.equal(f.medium.size, 0); assert.equal(f.archived.size, 0)
+    assert.deepEqual(await readdir(join(f.root, 'exports-original')), []); await f.checkReadonly()
+  } finally { hold.resolve(); await f.close() }
+})
+console.log(`PASS: all ${count} distill groups, including bounded LLM fallback (no real model/profile)`)

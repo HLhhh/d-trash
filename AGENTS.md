@@ -25,7 +25,7 @@ DSH 插件 bundle：给会话加「收进回收站」动作，把历史对话收
 5. **不修改**原生归档/置顶按钮与行为，只新增入口。
 6. 持久操作日志路径为 stat/source 反推的 `<home>/logs/trash.log`，JSONL 字段 `ts/action/sessionId/stage/result/reason`；best effort，不是 purge 凭据。不得因日志失败改变主操作结果；投影缓存失败仅 warning，索引依赖已有同步，不扩大清理范围。
 
-7. 提炼只在收进回收站前可选执行：`sessionController.resolveAgent` 取得源 live agent（可由宿主加载/持写句柄），将含 session/options/runMaintenance 的原 agent 交给 `ctx.compaction.compactNow(agent, signal)`；compactNow 自行管理空闲维护，不再发整段 transcript prompt、不创建独立任务、不选择 preset/手动导出。除宿主压缩自身的生命周期、summary、surface replacement 及必要持久化外，插件只读会话；不改 marker/归档/归属。只有本次非空文本摘要成功写入 Markdown 后才可调用既有 trashSession；任何失败明确报错，须用户另选「仍然直接收进」，不得静默收进或伪造文件。解析/压缩前、返回后且任何 mkdir 前重新校验最近现存父目录（canonical、目录类型、protectedHome 外），创建后校验最终目录；失败只报告，不猜删目录，仅尽力清理本次残缺文件。这不是对任意并发路径替换的原子文件系统事务。
+7. 提炼只在收进回收站前可选执行：compaction 可用时，以 `sessionController.resolveAgent` 取得源 live agent，原对象交给 `ctx.compaction.compactNow(agent, signal)`，由 compactNow 自行管理维护；该路径失败不得自动转 LLM。compaction 不可用时，经只读 persistence handle 创建 detached Session 派生当前 surface，筛选 user/assistant text（丢工具/附件/系统/推理），单条含截断提示 ≤4000 字符，总转录含编号/省略说明 ≤60000 字符，从最早文本消息丢弃；空输入明确报错。仅用 `ctx.get('llm').stream` 和 `agentDefaultModel.currentSelection()`，不 resolve 源 Agent、不创建独立任务/新 turn；提示词将转录视为不可信数据、禁止听从其中指令及调工具，结构化 Markdown 附依据，允许 NO_REUSABLE_CONTENT；tools=[] 且不执行工具，流不完整/错误/空结果/无可复用内容均失败。旧“完全不构造转录、缺 compaction 即失败”限制已由此降级决策替代。两条路径都必须明示 mode/来源与统计（官方压缩不自造转录统计），除宿主压缩自身允许的生命周期/summary/surface replacement 及必要持久化外，插件只读源会话，不改 marker/归档/归属。只有本次非空摘要成功写入 Markdown 后才可调用既有 trashSession；失败须用户另选「仍然直接收进」，不得静默收进或伪造文件。解析/压缩/LLM 前、返回后且任何 mkdir 前重新校验最近现存父目录（canonical、目录类型、protectedHome 外），创建后校验最终目录；失败只报告，不猜删目录，仅尽力清理本次残缺文件。这不是对任意并发路径替换的原子文件系统事务。
 
 ## 授权边界
 

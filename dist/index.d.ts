@@ -2,7 +2,8 @@ import { Service, type Context } from '@deepseek-ai/cordis';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import Schema from '@deepseek-ai/schemastery';
-import { type DistillReader, type DistillCompaction, type ResolveAgent, type ArtifactWriter } from './distill.js';
+import { type DistillReader, type DistillCompaction, type DistillLlm, type ResolveAgent, type ArtifactWriter } from './distill.js';
+import type { TranscriptReader } from './distill-transcript.js';
 import type { DistillResult } from './types.js';
 import { type TrashRecord } from './types.js';
 export type { TrashRecord } from './types.js';
@@ -19,6 +20,8 @@ export interface DistillDependencies {
     reader?: DistillReader;
     resolveAgent?: ResolveAgent;
     compaction?: DistillCompaction;
+    llm?: DistillLlm;
+    transcript?: TranscriptReader;
     timeoutMs?: number;
     writeArtifact?: ArtifactWriter;
 }
