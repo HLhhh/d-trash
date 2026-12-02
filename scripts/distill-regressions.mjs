@@ -207,7 +207,7 @@ await test('pending cleanup gate rejects; failed metadata read is audited; audit
     assert.equal((await f.trash.distillSession('a')).mode, 'compaction')
   } finally { await f.close() }
   const failed = await fixture({ reader: async () => { throw Error('metadata read failed') } })
-  try { await assert.rejects(failed.trash.distillSession('a'), /Distill \[read\]/); assert.match(await readFile(join(failed.home, 'logs', 'trash.log'), 'utf8'), /"stage":"failed".*metadata read failed/); assert.equal(failed.medium.size, 0) }
+  try { await assert.rejects(failed.trash.distillSession('a'), /Distill \[read\]/); assert.match(await readFile(join(failed.home, 'logs', 'trash.log'), 'utf8'), /"stage":"failed".*Distill \[read\]/); assert.equal(failed.medium.size, 0) }
   finally { await failed.close() }
 })
 console.log(`PASS: distill ${count} groups (synthetic sessions; compaction/resolveAgent injected; no real model/profile)`)

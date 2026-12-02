@@ -40,6 +40,7 @@ await test('source-only intent retains complete log generations and emits curren
   let receipt
   f.hooks.put = (_, record) => { if (record.purge) receipt = structuredClone(record.purge) }
   await f.trash.removeFromTrash('a')
+  assert.ok(receipt, 'moving must persist its source-only intent before mutation')
   assert.deepEqual(Object.keys(receipt).sort(), ['dev', 'ino', 'moving', 'source'])
   assert.equal(receipt.moving, true)
   const [name] = await readdir(f.systemTrash)

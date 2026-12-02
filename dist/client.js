@@ -21068,7 +21068,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_listTrash_result$schema,
           jsonSchemaError: "typert tool schema: unsupported selected tuple type"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 427, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 430, "column": 9 }
       },
       "trash/removeFromTrash": {
         service: "trash",

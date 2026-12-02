@@ -629,3 +629,17 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 ### 明确不做什么
 
 不改 DSH 核心/profile，不 install_bundle，不启用全局自动压缩，不碰真实会话或系统回收站，不动 5.1/5.2，不改包身份 d-trash / 内部 trash / domain version 1，不提供手动提示词伪成功，不批量提炼，不自动安装 skill。
+
+## 计划→实现→测试可追溯审计 — 已交付（2026-12-02，隔离验收）
+
+### 目标、范围与做法
+
+本节记录按本文累计承诺逐项审计，不新增业务方案。TESTPLAN.md 为派生验收矩阵（不是第二计划源），CODEX_TESTPLAN.md 为本地执行摘要。覆盖0–4、5.1、5.2/EPERM、日志/排队/通知及末节提炼两分支；废弃协议仅审计兼容恢复。补齐10组断言缺口，修正Client测试renderer的子树卸载，校正当前协议/版本和双语日志分类；发现并修复提炼审计原样持久第三方异常的正文/凭据风险，Client继续保留原错，审计只写阶段/模式和安全失败说明。
+
+### 验收标准与结果
+
+97行矩阵：covered 94 / gap 3 / divergent 0；三项gap为Windows原生、真实模型端到端、真实GUI/系统废纸篓，保留人工步骤。39个临时副本受控变异必须先有绿色基线再触发断言红灯；不得计模块缺失/超时为成功。build、test、清除DSH_PROFILE_DIR的安装版discovery及使用/tmp cache的pack dry-run与分发清单断言通过，命令结果见TESTPLAN与本地CODEX_TESTPLAN。版本保持0.3.1，源码改动已重建dist。
+
+### 明确不做什么
+
+不改DSH核心/profile、不install_bundle、不运行真实profile boot、不碰真实会话或真实 ~/.Trash、不运行真实模型、不声称GUI/Windows真机复验；不把拒绝改成静默成功、不削弱门禁、不伪造产物。并行工作流更新的LLM分支按本文最新修订纳入审计，不记为本轮审计修复；本轮未执行commit/push。

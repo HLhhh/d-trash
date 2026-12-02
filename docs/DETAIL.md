@@ -429,3 +429,9 @@ Windows（当前版本的预期是安全拒绝；尚未执行）：
 由用户重启 DSH 后，在自建无价值会话中记录一个明确可复用的结论（例如本项目构建步骤），结束模型活动，再从菜单或 hover 选择「提炼并收进」。本机应显示「插件 LLM 摘要（已筛选转录）」及原始/保留/截断统计，面板留完整文件路径；检查 Markdown 的 Mode=llm、Source、Provider/Model、Transcript compression，正文四部分与依据应真实。确认文件成功后会话进入插件回收站；不要继续点系统回收站移动或清空。
 
 按源 stat 反推 home 的 logs/trash.log，检查同 sessionId 的 distill started/ok → completed/ok reason=llm，随后 trashSession complete/ok；失败只能有 distill failed、具体 llm 阶段，没有后续自动 trashSession。取消/直接收进也分别验证：取消无调用，直接收进无 distill。真实模型/输出质量、GUI 视觉与用户重启后完整流程尚未验证，不能把隔离结果当真机验收；Windows 原生复验未做。新契约仅在 rc.5 核实，rc.2/rc.5 声明边界不扩大。5.1/5.2 保持原实现与历史验收状态。
+
+## 可追溯审计（2026-12-02）
+
+[TESTPLAN.md](../TESTPLAN.md) 按唯一方案PLAN逐条关联实现、断言与covered/gap/divergent，记录假绿、临时副本变异和未做的Windows/模型/GUI验收。新增audit-regressions检查纯读取逆序、Config/i18n、原生fd关闭、旧凭据证据、metadata/迟到resolver/产物关闭；Client renderer模拟子树移除并验证行timer清理。audit-pack检查具体分发资源和exports，命令成功不能替代清单断言。
+
+提炼失败的第三方异常可能含正文或模型凭据，因此Host审计只写受控phase/mode及通用失败说明，完整异常仍返回Client供本次诊断；不因日志降级改变失败结果。正常审计仍不写摘要或转录。此规则不更改其它操作的既有阶段日志。

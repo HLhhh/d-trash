@@ -77,6 +77,22 @@ await test('documentation', async () => {
   assert.equal(manifest.version, '0.3.1'); assert.equal(lock.version, '0.3.1'); assert.equal(lock.packages[''].version, '0.3.1')
   assert.equal(manifest.license, 'MIT'); assert.match(read('LICENSE'), /MIT License/)
 })
+await test('distill-audit-privacy', async () => {
+  const f = await fixture()
+  try {
+    await f.create()
+    const secret = 'SYNTHETIC_MODEL_CREDENTIAL_AND_TRANSCRIPT'
+    const error = Error(secret)
+    f.trash.distiller.read = async id => ({ id, title: 'Synthetic', createdAt: 1, cwd: f.home })
+    f.trash.distiller.resolveAgent = async id => ({ agent: { session: { id }, options: {}, runMaintenance() {} } })
+    f.trash.distiller.compaction = { async compactNow() { throw error } }
+    await assert.rejects(f.trash.distillSession('a'), failure => failure.stage === 'compaction' && failure.cause === error)
+    const audit = readFileSync(join(f.home, 'logs', 'trash.log'), 'utf8')
+    assert.doesNotMatch(audit, new RegExp(secret), 'untrusted provider errors must not serialize transcript/credentials into audit')
+    assert.match(audit, /Distill \[compaction\]/)
+    assert.ok(f.medium.has('a')); assert.ok(f.archived.has('a')); assert.ok(f.members.has('a'))
+  } finally { await f.dispose() }
+})
 await test('config', async () => {
   assert.equal(Config({}).distillDir, '')
   assert.equal(Config({ distillDir: '/synthetic/export' }).distillDir, '/synthetic/export')

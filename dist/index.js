@@ -306,7 +306,9 @@ let TrashService = (() => {
                 }
                 catch (error) {
                     const failure = error instanceof DistillError ? error : new DistillError('gate', sessionId, error);
-                    await this.operationLog.write('distill', sessionId, 'failed', 'failed', failure);
+                    // Provider/reader errors are untrusted and can echo prompt text or credentials.
+                    // Keep the full cause on the rejected request, but persist only structural diagnosis.
+                    await this.operationLog.write('distill', sessionId, 'failed', 'failed', `Distill [${failure.stage}] (${sessionId})${failure.mode ? ` [mode=${failure.mode}]` : ''}: request failed; details returned to caller`);
                     throw failure;
                 }
             });

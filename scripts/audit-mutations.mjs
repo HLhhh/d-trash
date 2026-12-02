@@ -45,13 +45,14 @@ const cases = [
   ['M36', 'plan', '版本 `0.3.1`；插件 id', '版本 `0.2.0`；插件 id', 'audit', 'documentation'],
   ['M37', 'detail', '公开包身份为 `d-trash@0.3.1`', '公开包身份为 `d-trash@0.2.0`', 'audit', 'documentation'],
   ['M38', 'changelog-zh', '### Fixed', '### 修复', 'audit', 'documentation'],
+  ['M39', 'index', "`Distill [${failure.stage}] (${sessionId})${failure.mode ? ` [mode=${failure.mode}]` : ''}: request failed; details returned to caller`", 'failure', 'audit', 'distill-audit-privacy'],
   ['M30', 'index', "Schema.string().default('')", "Schema.any().default('')", 'audit', 'config'],
 ]
 assert.ok(process.env.TRASH_PACK_INVENTORY, 'First capture npm pack --dry-run --json into TRASH_PACK_INVENTORY')
 const target = name => join(temporary, ({ plan: 'PLAN.md', detail: 'docs/DETAIL.md', 'changelog-zh': 'CHANGELOG_zh.md', 'audit-pack': 'scripts/audit-pack.mjs' })[name] ?? `dist/${name}.js`)
 const evidence = []
 try {
-  for (const file of ['src', 'dist', 'scripts', 'locale', 'docs', 'package.json', 'tsconfig.json', 'PLAN.md', 'AGENTS.md', 'README.md', 'README_zh.md', 'CHANGELOG.md', 'CHANGELOG_zh.md', 'LICENSE']) cpSync(join(root, file), join(temporary, file), { recursive: true })
+  for (const file of ['src', 'dist', 'scripts', 'locale', 'docs', 'package.json', 'package-lock.json', 'tsconfig.json', 'PLAN.md', 'TESTPLAN.md', 'AGENTS.md', 'README.md', 'README_zh.md', 'CHANGELOG.md', 'CHANGELOG_zh.md', 'LICENSE']) cpSync(join(root, file), join(temporary, file), { recursive: true })
   symlinkSync(join(root, 'node_modules'), join(temporary, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
   // Restore all dist bytes before each mutant; source/checkout never changes.
   const snapshots = new Map(['index','purge','system-trash','operation-log','distill-host','distill','client-store','client-copy','client','audit-pack','plan','detail','changelog-zh'].map(name => [name, readFileSync(target(name), 'utf8')]))
@@ -82,7 +83,7 @@ try {
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', command], { cwd: temporary, encoding: 'utf8', timeout: 60000,
       env: { ...process.env, TRASH_AUDIT_CASE: filter ?? '' }, maxBuffer: 4 * 1024 * 1024 })
     const output = result.stdout + result.stderr
-    const killed = result.status !== 0 && /AssertionError/.test(output) && !result.error
+    const killed = result.status !== 0 && /AssertionError/.test(output) && !result.error && !/Timed out:|timed out|ERR_MODULE_NOT_FOUND|Cannot find module/.test(output)
     const row = { id, suite: script, filter: filter ?? null, exit: result.status, killed,
       assertion: output.match(/AssertionError[^\n]*(?:\n[^\n]*){0,3}/)?.[0] ?? output.slice(-800) }
     evidence.push(row); console.log(JSON.stringify(row))
