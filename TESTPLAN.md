@@ -70,7 +70,7 @@
 | D01 | 5修订入口：菜单/hover三选确认；Cancel/Escape/外部点击选择前无Remote | `src/client.ts:433` | client-panel 中英×两入口×取消/direct/success/failure retry矩阵 | covered |
 | D02 | 5修订：直接收进不解析/压缩/写文件；成功保存后才trash | `src/client.ts:459` | distill direct no resolver/compactor；Client held response无marker，成功后marker | covered |
 | D03 | 5修订：失败不得静默收进；重试或用户明确改选直接收进 | `src/client.ts:470` | client-panel failure-direct/failure-retry；distill null/empty/nontext/throw无文件/marker | covered |
-| D04 | 5修订：文件成功而trash失败，保留文件路径与move错误，行卸载不丢回执 | `src/client.ts:475` | 新增client-panel saved-but-not-trashed，源无marker且dialog/panel路径均在；M33 | covered |
+| D04 | 5修订：文件成功而trash失败，保留文件路径与move错误，行卸载不丢回执 | `src/client.ts:475` | 新增client-panel saved-but-not-trashed，源无marker且后台任务/panel路径均在；M33 | covered |
 | D05 | 5修订：Host不要求在trash，不对账、不写marker/归档/成员；拒绝purge/deferred | `src/index.ts:252` | distill pending gate/状态map/源hash/read-only断言 | covered |
 | D06 | 5修订：resolveAgent取得原对象、校验id/options/runMaintenance，compactNow自行维护 | `src/distill.ts:121` | distill bridge receiver/identity/no nested；discovery真实Basic忙碌和空范围 | covered |
 | D07 | 5修订：resolve缺失/抛错/error/错id；compact拒绝/null/空/非文本均中止 | `src/distill.ts:129` | distill resolve3种/compaction4种无产物、可重试；M23 | covered |
@@ -81,7 +81,7 @@
 | D12 | 5修订：写入/关闭失败拒绝并尽力清理本次残缺文件，不猜删目录 | `src/distill.ts:155` | distill partial write空目录保留；audit artifact-close无残缺产物/marker；M24/M31 | covered |
 | D13 | 5修订：同id串行跨id并发；purge/empty全局边界保持 | `src/index.ts:160` | distill a1/b/a2 barrier并行且摘要不串；host全局；M06 | covered |
 | D14 | 5修订：五分钟超时/卸载abort，迟到compactor或resolver不再写文件/收进 | `src/distill.ts:79` | distill timeout/active+queued unload；audit late-resolve先红再恢复；M32 | covered |
-| D15 | 5修订：distill started→completed/failed，模式reason；不主动记录正文/凭据 | `src/index.ts:255` | distill JSONL字段/不含Core a、LLM mode/失败阶段；第三方原错仅返回Client；审计只持久结构化失败说明 | covered |
+| D15 | 5修订：distill started→completed/failed，模式reason；不主动记录正文/凭据 | `src/index.ts:255` | distill JSONL字段/不含Core a、LLM mode/失败阶段；第三方原错返回Client；审计持久具体message/cause并规范化正文回显 | covered |
 | D21 | 5修订审计：第三方压缩/模型异常不把正文/凭据写审计；Client保留完整cause | `src/index.ts:267` | audit distill-audit-privacy真实JSONL秘密哨兵先红后绿，stage/mode仍在；M39 | covered |
 | D16 | 5修订12-02：有compactNow优先官方；官方分支失败不得再转LLM | `src/distill.ts:100` | distill36组包含原compaction拒绝且无LLM；成功mode=compaction | covered |
 | D17 | 5修订12-02：仅缺服务时只读detached转录，默认模型LLM stream，无Agent/任务 | `src/distill-host.ts:43` | distill fallback成功 no resolver/compaction；discovery真实JSONL/Session/LlmRuntime+adapter | covered |
@@ -137,7 +137,7 @@
 | --- | --- | --- |
 | D-01 | PLAN累计当前摘要仍写0.2.0/0.1.0、五Remote、永久删除与旧intent；DETAIL当前版本0.2.0。只修当前摘要/架构/第3期累计协议与版本；第4期显式历史标签，保留历史验收 | covered（M36/M37还原旧版本时红） |
 | D-02 | 双语CHANGELOG历史分类标题结构不一致（中文修复/新增/变更，英文Fixed/Added/Changed） | covered（统一分类词、保留历史内容，M38改回单边标题时红） |
-| D-03 | 提炼第三方异常被原样序列化到日志，可带正文/模型凭据；合成秘密哨兵在真实JSONL中出现，先红 | covered（Host只审计phase/mode/安全失败说明；Client拒绝与原cause保持，M39恢复原样日志时红） |
+| D-03 | 提炼第三方异常被原样序列化到日志，可带正文/模型凭据；合成秘密哨兵在真实JSONL中出现，先红 | covered（Host审计具体阶段和message/cause，规范化正文回显；Client拒绝与原cause保持，M39恢复原样日志时红） |
 
 修复计数：**4组**（1个生产行为缺陷D-03、1个测试renderer缺陷G07、2组文档偏差D-01/D-02）。其余缺口仅加断言；未放宽路径/租约/归档门禁，未把拒绝变成功。并行工作流的LLM fallback不是本轮审计修复计数。
 
@@ -192,3 +192,8 @@ node scripts/audit-pack.mjs
 | git diff --check | exit 0 | 本轮工作区检查 |
 
 Node与Electron各执行：platform 4通过/6项Windows专属SKIP；system-trash 32；phase4 37；ghost 18；operation-log 29；deferred 13；reappear 14；distill 36；audit 11；review3fix 6组。计数是各套件声明的场景/组，不混算为独立assert数。Windows SKIP只影响矩阵P04人工边界，未计为通过。
+
+
+## 2026-12-03 提炼 UX 补充验证
+
+以上 2026-12-02 矩阵/39 项变异的计数与执行记录是历史证据，本轮不声称重跑全部变异。当前 PLAN 末节替代旧对话框等待/phase-only 审计/内存回执约束。scripts/distill-regressions.mjs 新增逐类 turn 失败审计、目录聚合/持久目录重建与 Host 非阻塞屏障；scripts/distill-tasks-regressions.mjs 验证共享任务、保存后重试及 Client 卸载；client-panel-regressions 验证立即关框、面板进度/失败/显式操作/跨行去重/刷新及路径选择。discovery 使用安装版 rc.5 真实 Session/Cordis/JSONL 与合成 sender/adapter，并核对第七个 listDistillFiles Remote 和目录登记重载。命令及 PASS/SKIP 证据见本地 CODEX_DISTILL_UX.md，三项人工 gap 保留。

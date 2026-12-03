@@ -4,7 +4,7 @@ import { SESSION_LOCK_BUSY_PREFIX, DEFERRED_PREFIX, TrashErrorCode } from '../di
 import { copy } from '../dist/client-copy.js'
 
 export async function runPanelRegressions({ entries, mount, find, tick, records, archived,
-  panelCalls, panelFailures, setLanguage, clientArchived, clientArchiveCalls, clientArchiveControl, hostRemote,
+  panelCalls, panelFailures, panelFiles, setLanguage, clientArchived, clientArchiveCalls, clientArchiveControl, hostRemote,
   browser, timers, timerDelays }) {
   const sidebar = entries.get('trash')
   const panel = entries.get('trash-main')
@@ -75,7 +75,6 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     const panelView = setup(); panelView.render(); await tick()
     const panelTree = panelView.render()
     assert.equal(find(panelTree, x => x.type === 'select'), undefined)
-    assert.equal(find(panelTree, x => x.type === 'button' && /^(Distill|提炼)/.test(text(x))), undefined)
     assert.equal(find(panelTree, x => x.props.className === 'trash-distill'), undefined)
     panelView.unmount()
     for (const slot of ['trash-menu', 'trash-action']) {
@@ -118,15 +117,17 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
           panelFailures.distillSession = choice.startsWith('failure')
           const start = button(tree, t('distillAndTrash'))
           start.props.onClick(); start.props.onClick()
-          assert.ok(text(action.render()).includes(t('distillRunning')))
-          await tick(); tree = action.render()
+          assert.equal(find(action.render(), x => x.props.role === 'dialog'), undefined, 'chooser closes immediately')
+          const progress = setup(); progress.render()
+          await tick(); tree = progress.render()
           assert.equal(callsOf('distillSession').length, initialDistills + 1, 'duplicate clicks cannot start a second distillation')
           if (choice.startsWith('failure')) {
             assertAlert(tree, /injected failure/); assert.equal(records.has(id), false); assert.equal(archived.has(id), false)
             panelFailures.distillSession = false
-            button(tree, t(choice === 'failure-direct' ? 'distillTrashAnyway' : 'distillAndTrash')).props.onClick(); await tick()
+            button(find(tree, x => x.props.className === 'trash-panel-confirm' && text(x).includes(id)), t(choice === 'failure-direct' ? 'distillTrashAnyway' : 'distillRetry')).props.onClick(); await tick()
             assert.equal(callsOf('distillSession').length, initialDistills + (choice === 'failure-direct' ? 1 : 2))
           }
+          progress.unmount()
           assert.equal(records.has(id), true)
           if (choice !== 'failure-direct') {
             action.unmount(); unmounted = true
@@ -156,14 +157,33 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
   // Hold distillation responses independently: no move before this run succeeds.
   const realDistill = hostRemote.distillSession
   const held = new Map()
-  hostRemote.distillSession = id => new Promise(resolve => held.set(id, resolve))
+  hostRemote.distillSession = id => new Promise(resolve => held.set(id, result => {
+    if (result.ok) panelFiles.set(result.value.path, { ...result.value, sessionId: id, name: id + '-distill.md', generatedAt: '2026-12-03T00:00:00.000Z' })
+    resolve(result)
+  }))
   try {
-    const one = mount(entries.get('trash-menu'), { sessionId: 'overlap-one', useMenuOpenState: () => [true, () => {}] })
+    let menuClosed = false
+    const one = mount(entries.get('trash-menu'), { sessionId: 'overlap-one', useMenuOpenState: () => [true, value => { menuClosed = !value }] })
     const two = mount(entries.get('trash-action'), { sessionId: 'overlap-two' })
     for (const action of [one, two]) {
       find(action.render(), x => x.type === 'button').props.onClick()
       button(action.render(), copy.en.distillAndTrash).props.onClick()
     }
+    assert.equal(menuClosed, true, 'menu dismisses before generation completes')
+    for (const action of [one, two]) assert.equal(find(action.render(), x => x.props.role === 'dialog'), undefined)
+    const backgroundPanel = setup(); backgroundPanel.render(); await tick()
+    assert.ok(text(backgroundPanel.render()).includes(copy.en.distillRunning))
+    const duplicate = mount(entries.get('trash-action'), { sessionId: 'overlap-one' })
+    find(duplicate.render(), x => x.type === 'button').props.onClick()
+    assert.equal(find(duplicate.render(), x => x.props.role === 'dialog'), undefined)
+    assertAlert(duplicate.render(), /Already distilling/); assert.equal(held.size, 2)
+    button(backgroundPanel.render(), copy.en.refresh).props.onClick(); await tick()
+    assert.ok(text(backgroundPanel.render()).includes(copy.en.distillRunning), 'list reload cannot erase task state')
+    const unrelated = mount(entries.get('trash-action'), { sessionId: 'unrelated-direct' })
+    find(unrelated.render(), x => x.type === 'button').props.onClick()
+    button(unrelated.render(), copy.en.trashDirect).props.onClick(); await tick()
+    assert.equal(records.has('unrelated-direct'), true)
+    unrelated.unmount(); duplicate.unmount(); backgroundPanel.unmount()
     assert.equal(records.has('overlap-one'), false); assert.equal(records.has('overlap-two'), false)
     held.get('overlap-two')({ ok: true, value: { path: '/synthetic/two-core.md', summary: 'Two', mode: 'session' } }); await tick()
     assert.equal(records.has('overlap-one'), false); assert.equal(records.has('overlap-two'), true)
@@ -181,7 +201,7 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     button(gone.render(), copy.en.distillAndTrash).props.onClick()
     gone.unmount()
     held.get('unmounted-distill')({ ok: true, value: { path: '/synthetic/unmounted-core.md', summary: 'Saved', mode: 'session' } }); await tick()
-    assert.equal(records.has('unmounted-distill'), false); assert.equal(gone.lateUpdates, 0)
+    assert.equal(records.has('unmounted-distill'), true); assert.equal(gone.lateUpdates, 0)
   } finally { hostRemote.distillSession = realDistill }
   // A saved artifact is still reviewable when the following archive/marker write fails.
   const moveBeforeFileFailure = hostRemote.trashSession
@@ -191,17 +211,50 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     const chooser = mount(entries.get('trash-action'), { sessionId: id })
     find(chooser.render(), x => x.type === 'button').props.onClick()
     button(chooser.render(), copy.en.distillAndTrash).props.onClick(); await tick()
-    const tree = chooser.render()
+    const failedTaskPanel = setup(); failedTaskPanel.render(); await tick()
+    const tree = failedTaskPanel.render()
     assertAlert(tree, /Could not move.*archive after saved file denied/)
     assert.equal(records.has(id), false)
-    const savedInput = find(tree, x => x.type === 'input')
+    const savedInput = find(tree, x => x.type === 'input' && x.props.value === `/synthetic/${id}-distill.md`)
     assert.ok(savedInput, 'saved artifact path must survive later trash failure')
     assert.equal(savedInput.props.value, `/synthetic/${id}-distill.md`)
-    chooser.unmount()
+    chooser.unmount(); failedTaskPanel.unmount()
     const receipts = setup(); receipts.render(); await tick()
     assert.ok(find(receipts.render(), x => x.type === 'input' && x.props.value === `/synthetic/${id}-distill.md`))
     receipts.unmount()
   } finally { hostRemote.trashSession = moveBeforeFileFailure }
+  const retrySaved = setup(); retrySaved.render(); await tick()
+  const beforeRetry = callsOf('distillSession').length
+  button(find(retrySaved.render(), x => x.props.className === 'trash-panel-confirm' && text(x).includes('saved-but-not-trashed')), copy.en.distillRetry).props.onClick()
+  await tick(); assert.equal(records.has('saved-but-not-trashed'), true)
+  assert.equal(callsOf('distillSession').length, beforeRetry, 'archive-only retry reuses the saved Markdown')
+  retrySaved.unmount()
+  const diskPanel = setup(); diskPanel.render(); await tick()
+  const retainedPath = '/synthetic/saved-but-not-trashed-distill.md'
+  assert.ok(find(diskPanel.render(), x => x.type === 'input' && x.props.value === retainedPath))
+  button(diskPanel.render(), copy.en.refresh).props.onClick(); await tick()
+  assert.ok(find(diskPanel.render(), x => x.type === 'input' && x.props.value === retainedPath), 'trash reload retains disk artifacts')
+  panelFailures.listDistillFiles = true
+  button(diskPanel.render(), copy.en.distillRefresh).props.onClick(); await tick()
+  assertAlert(diskPanel.render(), /artifact scan denied/)
+  assert.ok(find(diskPanel.render(), x => x.type === 'input' && x.props.value === retainedPath), 'scan failure retains prior files')
+  panelFailures.listDistillFiles = false
+  panelFiles.delete(retainedPath)
+  button(diskPanel.render(), copy.en.distillRefresh).props.onClick(); await tick()
+  assert.equal(find(diskPanel.render(), x => x.type === 'input' && x.props.value === retainedPath), undefined, 'refresh reflects disk removal')
+  diskPanel.unmount()
+  const realListFiles = hostRemote.listDistillFiles, scans = []
+  hostRemote.listDistillFiles = () => new Promise(resolve => scans.push(resolve))
+  try {
+    const scanning = setup(); scanning.render()
+    button(scanning.render(), copy.en.distillRefresh).props.onClick()
+    const file = name => ({ path: `/synthetic/${name}-distill.md`, name: `${name}-distill.md`, generatedAt: '2026-12-03T00:00:00.000Z', sessionId: name, mode: 'session', transcript: null })
+    scans[1]({ ok: true, value: { files: [file('newest')], warnings: [] } }); await tick()
+    scans[0]({ ok: true, value: { files: [file('stale')], warnings: [] } }); await tick()
+    assert.ok(find(scanning.render(), x => x.type === 'input' && x.props.value === file('newest').path))
+    assert.equal(find(scanning.render(), x => x.type === 'input' && x.props.value === file('stale').path), undefined)
+    scanning.unmount(); assert.equal(scanning.lateUpdates, 0)
+  } finally { hostRemote.listDistillFiles = realListFiles }
   console.log('PASS: bilingual move confirmation, cancel/Escape/outside, direct, distill success, explicit fallback/retry; no panel distill button or agent selector')
 
   records.clear()

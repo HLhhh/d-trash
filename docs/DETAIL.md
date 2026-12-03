@@ -21,6 +21,7 @@
 | `restoreSession(sessionId)` | 排队项只移除 deferredAt、保留归档/普通 marker；普通项先删 marker 再取消归档，失败且仍归档时才补回 | `Promise<void>` |
 | `removeFromTrash(sessionId)` | 门禁后持锁整体移入系统回收站、确认源不在、关锁，再清归属/归档/marker/投影缓存 | `Promise<boolean>`（成功 true；lock-busy 排队抛 `[D_TRASH_DEFERRED]`，其它错误带阶段） |
 | `emptyTrash()` | 全局边界内逐条移入系统回收站，分别汇总删除/排队/失败数与阶段 | `Promise<number>`（全成功返回删除数；纯排队抛 DeferredError，真失败抛 AggregateError） |
+| `listDistillFiles()` | 独立扫描已验证输出目录，不对账 marker | `{ files, warnings }` |
 | `distillSession(sessionId)` | 收进前向源 agent 追加问答，保存本轮摘要；resolve 失败才只读 LLM；不写 marker/归档/归属 | `Promise<DistillResult>`（path/summary/mode=session|llm） |
 | `listTrash()` | 对账普通 stale marker；保留 purge 凭据，返回不含私有路径的记录副本与可选 purgePending/deferred | `Promise<Array<[SessionId, TrashRecord]>>` |
 
@@ -374,7 +375,7 @@ Windows（当前版本的预期是安全拒绝；尚未执行）：
 
 ## 提炼（第 5 期修订，2026-12-02 会话内问答）
 
-菜单/hover 的「收进回收站」先询问「提炼并收进 / 直接收进 / 取消」，明确提炼会向源会话追加一轮问答。直接收进不 resolve/send/LLM。面板无提炼按钮或 agent 选择器。distillSession 只保存文件，Client 成功后调既有 trashSession；二者非原子，后者失败保留文件与路径回执。
+菜单/hover 的「收进回收站」先询问「提炼并收进 / 直接收进 / 取消」，明确提炼会向源会话追加一轮问答。直接收进不 resolve/send/LLM。面板无新建提炼任务的按钮或 agent 选择器；后台任务失败可重试/直接收进。distillSession 只保存文件，Client 成功后调既有 trashSession；二者非原子，后者失败保留文件与路径回执。
 
 ### 契约与轮次识别
 
@@ -396,9 +397,9 @@ fallback 经只读 handle detached Session.deriveMessages，使用 `ctx.get('llm
 
 默认 `<源cwd>/d-trash-distill/<UTC-date>-<shortid>-distill.md`，distillDir 可配绝对目录；缺 cwd 则必配。重名 UUID，wx 排他，目录0700/文件0600（Windows 不承诺等价ACL）。发送/LLM 前检查最近现存父目录 canonical/目录类型/protectedHome 外，返回后任何 mkdir 前重验，创建后验最终目录。不是防任意并发父目录替换的原子事务。部分文件失败仅尽力清理本次文件，不猜删目录；崩溃/清理失败可留残缺但不返回成功。
 
-同 session 串行、不同 session 并行，保留 purge/empty 全局边界，拒绝待清理项。五分钟超时或 Host 卸载 abort 等待并移除监听；不 cancel/销毁共享 agent、不清其 inbox。迟到回答可能仍追加到源会话，但绝不写文件/收进。已发送问答及宿主正常生命周期不回滚，失败用户可另选直接收进。每次显式重试新 UUID，仍活跃或有待处理输入时拒绝。resolver 无 signal，停止等待后仍可能完成宿主加载；文件/审计 I/O 无硬超时。除追加问答外不改 marker/归档/工作区归属。
+同 session 沿用 forSession 顺序并增加即时去重，不同 session 并行。长时间生成不计入全局写屏障的等待集合；listTrash 可对账、其它会话可写。正常 mutation 仍计入全局屏障；生成中同 session 的写入/清理即时拒绝，卸载额外等待全部已接纳任务，再关闭 domain。拒绝待清理项。五分钟超时或 Host 卸载 abort 等待并移除监听；不 cancel/销毁共享 agent、不清其 inbox。迟到回答可能仍追加到源会话，但绝不写文件/收进。已发送问答及宿主正常生命周期不回滚，失败用户可另选直接收进。每次显式重试新 UUID，仍活跃或有待处理输入时拒绝。resolver 无 signal，停止等待后仍可能完成宿主加载；文件/审计 I/O 无硬超时。除追加问答外不改 marker/归档/工作区归属。
 
-错误含 sessionId、stage 与 mode；gate/read/path 在选路径前可无 mode。完成审计 reason=session|llm；失败只记录受控阶段/模式，第三方原错返回 Client、不记转录/正文/凭据。日志 best effort。保存失败无自动收进；保存成功后收进失败保留文件。
+错误含 sessionId、stage 与 mode；gate/read/path 在选路径前可无 mode。完成审计 reason=session|llm；失败记录实际阶段化 message 与 cause，带标签正文/结构化 body 字段的回显先规范化；第三方原错仍返回 Client，不主动记录转录/摘要正文或任意响应字段/堆栈。日志 best effort。保存失败无自动收进；保存成功后收进失败保留文件。
 
 ### 隔离验证与人工边界
 
@@ -413,4 +414,17 @@ npm test 覆盖本轮识别、活跃、超时/卸载、空/推理/工具/无可�
 
 [TESTPLAN.md](../TESTPLAN.md) 按唯一方案PLAN逐条关联实现、断言与covered/gap/divergent，记录假绿、临时副本变异和未做的Windows/模型/GUI验收。新增audit-regressions检查纯读取逆序、Config/i18n、原生fd关闭、旧凭据证据、metadata/迟到resolver/产物关闭；Client renderer模拟子树移除并验证行timer清理。audit-pack检查具体分发资源和exports，命令成功不能替代清单断言。
 
-提炼失败的第三方异常可能含正文或模型凭据，因此Host审计只写受控phase/mode及通用失败说明，完整异常仍返回Client供本次诊断；不因日志降级改变失败结果。正常审计仍不写摘要或转录。此规则不更改其它操作的既有阶段日志。
+原「只记 phase/mode 和通用失败说明」已废弃（2026-12-03）：它丢失了可诊断原因。现记录 DistillError 实际 message/cause，规范化错误中夹带的正文；完整异常仍返回 Client，不因日志降级改变失败结果。不更改其它操作的既有阶段日志。
+
+
+## 提炼后台 UX 与产物发现（2026-12-03，隔离交付）
+
+点击提炼同步登记共享 DistillTasks 任务并收起确认框/菜单；任务由 Client 插件持有，行或面板卸载不影响已接纳任务。state=distilling→moving→completed 或 failed，按 sessionId 去重，跨会话并行，不设置面板全局 pending。进度/错误/重试与直接收进独立于 trashStore，列表重载不清任务。生成成功返回真实路径后才调用既有 Host trashSession；失败不收进。已保存而收进失败时保留 result，重试只重做收进。完整 Client 卸载停止后续编排，不对共享源 Agent 调 cancel；重载后不会恢复内存任务或自动补收进。
+
+Host 保留 per-sessionId 队列，distilling 集合在等待队列前登记；重复请求 gate 审计并即时拒绝。生成 Promise 不加入写屏障 writes，避免 listTrash 的 exclusive 反过来阻塞其它会话；同会话 mutation/purge 拒绝，原 purge/empty 平台与凭据流程不变。Host 卸载先 abort，再等待全部 sessions，最后关闭 domain。gate/read/path/resolve/turn/write/llm 分支沿用 DistillError；turn 子阶段 admission/sequence/subscribe/send/bind/completion/summary/wait/cleanup 均有具体原因。回调异常接回 Promise，首个污染原因不会被通用 end 原因覆盖；turn/end error 的结构化 message/code/status 与 aborted 的取消原因也保留到 cause；blocked/forked/max-tokens/interrupted 分支分别可辨，未知 end kind 规范为 unknown。日志取 message/cause，去重重复包装，丢响应/转录/摘要字段及其文本回显、标签后正文与可识别的 Markdown/转录块（多行诊断原因仍保留）；不复制 stack。未带结构或标签的第三方任意自然语言无法由模式识别证明为正文，集成方仍应传阶段化诊断而非正文。此边界不授权记录正文。
+
+listDistillFiles 新增第七个 Remote：扫描配置绝对目录、可经 stat 校验的 persistence.list header.cwd/d-trash-distill，以及 `<stat-derived home>/logs/trash-distill-directories.jsonl` 登记目录。每次成功保存后 best-effort 追加目录（不存摘要、不改变成功结果）；重载后重新验证目录，不信任登记内容。扫描只接受 canonical 目录、protectedHome 外路径、普通非 symlink 的 *-distill.md；用打开句柄只解析本插件 Markdown 元数据头，返回 name/path/generatedAt/sessionId/mode/transcript 统计，不回传正文。列表是磁盘事实，磁盘删除后的刷新会移除该项；同路径去重、按生成时间倒序，配置目录和不同 cwd 可聚合。逐目录/逐文件失败返回 warnings，扫描失败保留 Client 已有结果；较早的刷新结果不能覆盖较新请求。完整路径输入框只读，聚焦全选供系统复制。
+
+目录登记是定位提示，不是产物存在性/完成性凭据；可缺失、重复、损坏，扫描需重验。登记更新失败不撤销已保存文件；失败目录与未知/不完整格式文件不猜测修复或删除。登记没有硬容量上限或自动压缩/清理策略。旧产物在源会话仍可列举时可由 cwd 发现；若既无可定位登记的可靠 home，又无可靠源元数据，不能猜测遗失目录。崩溃残缺文件若恰有完整元数据头，列表不保证其正文完整；不承诺断电事务或跨进程强一致。目录父级并发替换仍受既有非原子路径边界约束。
+
+本轮仅合成临时 home/模型替身/renderer 与安装版 rc.5 API 验证；不改核心/profile、不 install_bundle、不触真实会话。真实 GUI、live Agent/模型质量与 Windows 原生复验仍待完成。具体执行证据见本地 CODEX_DISTILL_UX.md。

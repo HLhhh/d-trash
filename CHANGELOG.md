@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Distillation now closes the chooser immediately and continues in the background, with per-session progress, readable failures, retry/direct-move actions and duplicate protection. Audit failures retain specific stage and cause messages while normalizing echoed body text; the Trash panel scans real Markdown artifacts across validated directories, showing copyable paths, time, source mode and statistics after reload. Synthetic regressions cover turn failures without body leakage, concurrent UI operations and persisted artifact discovery; real-model/GUI and Windows-native acceptance remain pending.
+
 - Distill before moving now adds a question and answer in the source session and saves only that identified turn after completion; active sessions, late/invalid answers and file failures never trigger a move. Only agent-resolution failure uses the LLM fallback, whose seeded-transcript inherited-count bug was diagnosed on a read-only copy of 16baf84c and fixed. Source modes, failure feedback, documentation and isolated regressions are updated; no profile or real-session writes, real-model/GUI acceptance pending, version remains 0.3.2.
 
 ## [0.3.2] - 2026-12-02

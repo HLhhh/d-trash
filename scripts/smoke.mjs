@@ -13,7 +13,7 @@ const { default: remoteInfo } = await import(`${manifest.name}/remote`)
 assert.equal(manifest.name, 'd-trash')
 assert.equal(TYPERT.package, manifest.name)
 assert.equal(remoteInfo.package, manifest.name)
-const methods = ['distillSession', 'emptyTrash', 'listTrash', 'removeFromTrash', 'restoreSession', 'trashSession']
+const methods = ['distillSession', 'emptyTrash', 'listDistillFiles', 'listTrash', 'removeFromTrash', 'restoreSession', 'trashSession']
 assert.deepEqual(Object.keys(remoteInfo.methods).sort(), methods.map(method => `trash/${method}`))
 
 const records = new Map()
@@ -57,9 +57,9 @@ assert.equal(ctx.trash.name, 'trash')
 assert.equal(trash.typertRemote.namespace, 'trash')
 assert.equal(opened, 0)
 assert.deepEqual(remoteMethods(trash).map(x => x.method).sort(),
-  ['distillSession', 'emptyTrash', 'listTrash', 'removeFromTrash', 'restoreSession', 'trashSession'])
-assert.equal(TYPERT.invocations.length, 6)
-assert.equal(remoteInfo.descriptors.length, 6)
+  ['distillSession', 'emptyTrash', 'listDistillFiles', 'listTrash', 'removeFromTrash', 'restoreSession', 'trashSession'])
+assert.equal(TYPERT.invocations.length, 7)
+assert.equal(remoteInfo.descriptors.length, 7)
 await Promise.all([trash.listTrash(), trash.listTrash()])
 assert.equal(opened, 1)
 
@@ -149,13 +149,14 @@ uiContext.provide('slots', {
   inject(name, callback) { callback() },
   register(options, component) { entries.set(options.name === 'main' ? 'trash-main' : options.id, { options, component }) },
 })
+const panelFiles = new Map()
 class TestRemote extends Service {
   constructor(ctx) { super(ctx, 'remote') }
   get trash() { return this.ctx['remote.trash'] }
   get workspace() { return this.ctx['remote.workspace'] }
   async $mount(contribution) {
     assert.equal(contribution.package, manifest.name)
-    assert.equal(contribution.descriptors.length, 6)
+    assert.equal(contribution.descriptors.length, 7)
     const wire = contribution.methods['trash/trashSession'].input().create().parse({ sessionId: 'probe' })
     assert.equal(wire.sessionId, 'probe')
     await mountBarrier
@@ -168,9 +169,14 @@ class TestRemote extends Service {
       }, async distillSession(id) {
         panelCalls.push(['distillSession', id])
         if (panelFailures.distillSession) return { ok: false, error: { message: 'Distill [turn]: injected failure' } }
-        return { ok: true, value: { path: `/synthetic/${id}-distill.md`, summary: 'Saved summary',
+        const value = { path: `/synthetic/${id}-distill.md`, summary: 'Saved summary',
           mode: id.endsWith('llm-success') ? 'llm' : 'session',
-          transcript: id.endsWith('llm-success') ? { originalMessages: 20, retainedMessages: 12, truncated: true } : null } }
+          transcript: id.endsWith('llm-success') ? { originalMessages: 20, textMessages: 15, retainedMessages: 12, omittedOldest: 3, truncatedMessages: 2, truncated: true, inputChars: 12345 } : null }
+        panelFiles.set(value.path, { ...value, sessionId: id, name: `${id}-distill.md`, generatedAt: '2026-12-03T00:00:00.000Z' })
+        return { ok: true, value }
+      }, async listDistillFiles() {
+        if (panelFailures.listDistillFiles) return { ok: false, error: { message: 'artifact scan denied' } }
+        return { ok: true, value: { files: [...panelFiles.values()], warnings: [] } }
       }, ...Object.fromEntries(['listTrash', 'restoreSession', 'removeFromTrash', 'emptyTrash'].map(method => [method, async (...args) => {
         panelCalls.push([method, ...args])
         if (panelFailures[method] === 'throw') throw new Error(`transport ${method}`)
@@ -292,7 +298,7 @@ row.unmount()
 assert.equal(timers.size, 0)
 assert.equal(listeners.size, 0)
 await (await import('./client-panel-regressions.mjs')).runPanelRegressions({
-  entries, mount, find, tick, records, archived, panelCalls, panelFailures,
+  entries, mount, find, tick, records, archived, panelCalls, panelFailures, panelFiles,
   browser, timers, timerDelays,
   clientArchived, clientArchiveCalls, clientArchiveControl, hostRemote: uiContext.get('remote.trash'),
   setLanguage(value) { language = value },
@@ -316,7 +322,7 @@ assert.equal(dictionaries, null)
 await uiContext.fiber.dispose()
 await ctx.fiber.dispose()
 assert.equal(closed, 1)
-console.log('PASS: Host registration/lifecycle, 6 Remote codecs, named wire dispatch, real Cordis Client inject checks and menu/hover calls, bilingual copy, failures, duplicate clicks, tooltip cleanup')
+console.log('PASS: Host registration/lifecycle, 7 Remote codecs, named wire dispatch, real Cordis Client inject checks and menu/hover calls, bilingual copy, failures, duplicate clicks, tooltip cleanup')
 
 await import('./host-regressions.mjs')
 await import('./generator-regressions.mjs')
@@ -330,6 +336,7 @@ await import('./deferred-regressions.mjs')
 await import('./reappear-regressions.mjs')
 
 await import('./distill-regressions.mjs')
+await import('./distill-tasks-regressions.mjs')
 
 await import('./audit-regressions.mjs')
 await import('./review3fix-regressions.mjs')

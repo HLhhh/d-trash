@@ -84,10 +84,10 @@ await test('distill-audit-privacy', async () => {
   try {
     await f.create()
     const secret = 'SYNTHETIC_MODEL_CREDENTIAL_AND_TRANSCRIPT'
-    const error = Error(secret)
+    const error = Error(`send failed; transcript: ${secret}`)
     f.trash.distiller.read = async id => ({ id, title: 'Synthetic', createdAt: 1, cwd: f.home })
     f.trash.distiller.resolveAgent = async id => ({ agent: { ...syntheticAgent(id), send() { throw error } } })
-    await assert.rejects(f.trash.distillSession('a'), failure => failure.stage === 'turn' && failure.cause === error)
+    await assert.rejects(f.trash.distillSession('a'), failure => failure.stage === 'turn' && failure.cause.cause === error)
     const audit = readFileSync(join(f.home, 'logs', 'trash.log'), 'utf8')
     assert.doesNotMatch(audit, new RegExp(secret), 'untrusted provider errors must not serialize transcript/credentials into audit')
     assert.match(audit, /Distill \[turn\]/)

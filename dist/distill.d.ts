@@ -26,8 +26,14 @@ export declare class DistillError extends Error {
     readonly mode?: DistillResult["mode"] | undefined;
     constructor(stage: string, id: SessionId, reason: unknown, mode?: DistillResult["mode"] | undefined);
 }
+/** Keep diagnostic messages/causes; discard body-bearing fields and echoed payloads. */
+export declare function distillFailureReason(error: unknown): string;
 /** Abort waiting even for a defective injected service; consume late rejection. */
 export declare function abortable<T>(job: Promise<T>, signal: AbortSignal): Promise<T>;
+/** Re-evaluate the nearest existing parent before any directory creation.
+ * A rejected path is only reported; never guess which directories to remove.
+ */
+export declare function validateOutputParent(directory: string, protectedHome?: string, requireExisting?: boolean): Promise<void>;
 /** In-session question + artifact lifecycle. No marker/Workspace write APIs. */
 export declare class SessionDistiller {
     private readonly read;

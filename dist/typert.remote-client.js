@@ -24,6 +24,26 @@ const d_trash_trash_distillSession_result$schema = () => (d_trash_trash_distillS
 }))
 let d_trash_trash_emptyTrash_result$schema$value
 const d_trash_trash_emptyTrash_result$schema = () => (d_trash_trash_emptyTrash_result$schema$value ??= z.number())
+let d_trash_trash_listDistillFiles_result$schema$value
+const d_trash_trash_listDistillFiles_result$schema = () => (d_trash_trash_listDistillFiles_result$schema$value ??= z.object({
+  'files': z.array(z.object({
+  'path': z.string(),
+  'name': z.string(),
+  'generatedAt': z.string(),
+  'sessionId': z.string(),
+  'mode': z.union([z.literal("session"), z.literal("llm")]),
+  'transcript': z.union([z.literal(null), z.object({
+  'originalMessages': z.number(),
+  'textMessages': z.number(),
+  'retainedMessages': z.number(),
+  'omittedOldest': z.number(),
+  'truncatedMessages': z.number(),
+  'truncated': z.boolean(),
+  'inputChars': z.number(),
+})]),
+})),
+  'warnings': z.array(z.string()),
+}))
 let d_trash_trash_listTrash_result$schema$value
 const d_trash_trash_listTrash_result$schema = () => (d_trash_trash_listTrash_result$schema$value ??= z.array(z.tuple([z.string(), z.object({
   'purgePending': z.union([z.undefined(), z.literal(false), z.literal(true)]).optional().describe('Host retains a private purge receipt; show diagnosis and allow deletion retry.'),
@@ -83,7 +103,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_distillSession_result$schema,
         jsonSchema: {"type":"object","properties":{"path":{"type":"string"},"summary":{"type":"string"},"mode":{"type":"string","enum":["session","llm"]},"provider":{"type":"string"},"model":{"type":"string"},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}],"description":"null: the source Agent uses its own context; no plugin transcript."}},"required":["path","summary","mode","transcript"],"additionalProperties":true},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":252,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":268,"column":9},
     },
     'trash/emptyTrash': {
       service: 'trash',
@@ -97,7 +117,20 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_emptyTrash_result$schema,
         jsonSchema: {"type":"number"},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":227,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":243,"column":9},
+    },
+    'trash/listDistillFiles': {
+      service: 'trash',
+      invocation: { kind: 'direct' },
+      parameters: [
+      ],
+      result: {
+        mode: 'strict',
+        typeSymbol: 'd-trash/types#DistillFiles',
+        create: d_trash_trash_listDistillFiles_result$schema,
+        jsonSchema: {"type":"object","properties":{"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},"generatedAt":{"type":"string"},"sessionId":{"type":"string"},"mode":{"type":"string","enum":["session","llm"]},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}]}},"required":["path","name","generatedAt","sessionId","mode","transcript"],"additionalProperties":true}},"warnings":{"type":"array","items":{"type":"string"}}},"required":["files","warnings"],"additionalProperties":true},
+      },
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":303,"column":9},
     },
     'trash/listTrash': {
       service: 'trash',
@@ -111,7 +144,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_listTrash_result$schema,
         jsonSchemaError: 'typert tool schema: unsupported selected tuple type',
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":430,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":462,"column":9},
     },
     'trash/removeFromTrash': {
       service: 'trash',
@@ -141,7 +174,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_removeFromTrash_result$schema,
         jsonSchema: {"type":"boolean"},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":218,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":234,"column":9},
     },
     'trash/restoreSession': {
       service: 'trash',
@@ -171,7 +204,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_restoreSession_result$schema,
         jsonSchemaError: 'typert tool schema: unsupported void value',
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":191,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":207,"column":9},
     },
     'trash/trashSession': {
       service: 'trash',
@@ -201,7 +234,7 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         create: d_trash_trash_trashSession_result$schema,
         jsonSchemaError: 'typert tool schema: unsupported void value',
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":159,"column":9},
+      sourceLocation: {"file":"packages/trash/src/index.ts","line":175,"column":9},
     },
   },
 }, z)

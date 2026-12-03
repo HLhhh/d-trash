@@ -85,6 +85,16 @@ module.exports = async (installed, emit) => {
       assert.deepEqual(fs.readFileSync(snapshot.location.path), before)
       emit('distill-installed-bridge', { productionResolverAndWriter: true, realSessionAndCordisEvents: true, sender: 'synthetic; no live Agent or model', mode: result.mode })
     } finally { distiller.dispose() }
+    const { DistillFilesCatalog } = await import('../dist/distill-files.js')
+    const snapshots = await persistence.list()
+    assert.equal(snapshots.find(x => x.header.id === seed.id).header.cwd, root)
+    const catalog = new DistillFilesCatalog(async () => home, path.join(root, 'd-trash-distill'), async () => [], assert.fail)
+    const files = await catalog.list()
+    assert.equal(files.files.length, 2); assert.deepEqual(files.warnings, [])
+    await catalog.remember(path.join(root, 'd-trash-distill'), home)
+    const restarted = new DistillFilesCatalog(async () => home, '', async () => [], assert.fail)
+    assert.deepEqual((await restarted.list()).files, files.files)
+    emit('distill-installed-file-catalog', { metadataList: true, diskFiles: files.files.length, persistedDirectoryRestart: true, markdownBodiesReturned: false })
 
   } finally {
     await writer?.close(); await ctx.fiber.dispose(); fs.rmSync(root, { recursive: true, force: true })

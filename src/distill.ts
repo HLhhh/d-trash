@@ -26,6 +26,41 @@ export class DistillError extends Error {
   }
 }
 
+/** Keep diagnostic messages/causes; discard body-bearing fields and echoed payloads. */
+export function distillFailureReason(error: unknown): string {
+  const seen = new Set<unknown>(), messages: string[] = [], payloads = new Set<string>()
+  const collectPayload = (value: unknown, visited = new Set<unknown>()): void => {
+    if (visited.has(value)) return
+    visited.add(value)
+    if (typeof value === 'string' && value.trim()) payloads.add(value)
+    else if (value && typeof value === 'object') {
+      for (const property of Object.values(Object.getOwnPropertyDescriptors(value))) {
+        if ('value' in property) collectPayload(property.value, visited)
+      }
+    }
+  }
+  let value = error
+  while (value !== undefined && !seen.has(value)) {
+    seen.add(value)
+    const object = value !== null && typeof value === 'object' ? value as { message?: unknown; cause?: unknown } : undefined
+    if (object) for (const [key, property] of Object.entries(Object.getOwnPropertyDescriptors(object))) {
+      if (/^(transcript|summary|prompt|response|body|content|credential|apiKey|token)$/i.test(key) && 'value' in property) collectPayload(property.value)
+    }
+    try { messages.push(typeof object?.message === 'string' ? object.message : typeof value === 'string' ? value : 'Unknown distillation error') }
+    catch { messages.push('Error message unavailable') }
+    try { value = object?.cause } catch { messages.push('Error cause unavailable'); break }
+  }
+  const normalized: string[] = []
+  for (let message of messages) {
+    for (const payload of [...payloads].sort((a, b) => b.length - a.length)) message = message.split(payload).join('[body omitted]')
+    // A provider may append labelled text or a Markdown/transcript block to its diagnosis.
+    message = message.replace(/\b(?:transcript|summary|prompt|response\s*body|body|content|credential|api[_ -]?key|token)\s*[:=][\s\S]*/gi, '[body omitted]')
+      .replace(/\r?\n(?=(?:#{1,6}\s|```|(?:user|assistant|system)\s*:))[\s\S]*/gi, ' [body block omitted]')
+    if (!normalized.some(previous => previous.includes(message))) normalized.push(message)
+  }
+  return normalized.join('; cause: ') || 'Unknown distillation error'
+}
+
 /** Abort waiting even for a defective injected service; consume late rejection. */
 export async function abortable<T>(job: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) { void job.catch(() => {}); signal.throwIfAborted() }
@@ -44,7 +79,7 @@ const within = (parent: string, child: string): boolean => {
 /** Re-evaluate the nearest existing parent before any directory creation.
  * A rejected path is only reported; never guess which directories to remove.
  */
-async function validateOutputParent(directory: string, protectedHome?: string, requireExisting = false): Promise<void> {
+export async function validateOutputParent(directory: string, protectedHome?: string, requireExisting = false): Promise<void> {
   let parent = directory
   for (;;) {
     try { await lstat(parent); break } catch (error) {

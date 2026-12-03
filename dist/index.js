@@ -37,8 +37,10 @@ import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain';
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { z } from 'zod';
 import Schema from '@deepseek-ai/schemastery';
-import { SessionDistiller, DistillError } from './distill.js';
+import { SessionDistiller, DistillError, distillFailureReason } from './distill.js';
 import { sessionReader, sessionServices, llmService, transcriptReader } from './distill-host.js';
+import { dirname, isAbsolute, join } from 'node:path';
+import { DistillFilesCatalog } from './distill-files.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SessionPurger, PurgeError } from './purge.js';
 import { TrashErrorCode, DeferredError } from './types.js';
@@ -71,6 +73,7 @@ let TrashService = (() => {
     let _removeFromTrash_decorators;
     let _emptyTrash_decorators;
     let _distillSession_decorators;
+    let _listDistillFiles_decorators;
     let _listTrash_decorators;
     return class TrashService extends _classSuper {
         static {
@@ -80,24 +83,29 @@ let TrashService = (() => {
             _removeFromTrash_decorators = [Remote('removeFromTrash')];
             _emptyTrash_decorators = [Remote('emptyTrash')];
             _distillSession_decorators = [Remote('distillSession')];
+            _listDistillFiles_decorators = [Remote('listDistillFiles')];
             _listTrash_decorators = [Remote('listTrash')];
             __esDecorate(this, null, _trashSession_decorators, { kind: "method", name: "trashSession", static: false, private: false, access: { has: obj => "trashSession" in obj, get: obj => obj.trashSession }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _restoreSession_decorators, { kind: "method", name: "restoreSession", static: false, private: false, access: { has: obj => "restoreSession" in obj, get: obj => obj.restoreSession }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _removeFromTrash_decorators, { kind: "method", name: "removeFromTrash", static: false, private: false, access: { has: obj => "removeFromTrash" in obj, get: obj => obj.removeFromTrash }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _emptyTrash_decorators, { kind: "method", name: "emptyTrash", static: false, private: false, access: { has: obj => "emptyTrash" in obj, get: obj => obj.emptyTrash }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _distillSession_decorators, { kind: "method", name: "distillSession", static: false, private: false, access: { has: obj => "distillSession" in obj, get: obj => obj.distillSession }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _listDistillFiles_decorators, { kind: "method", name: "listDistillFiles", static: false, private: false, access: { has: obj => "listDistillFiles" in obj, get: obj => obj.listDistillFiles }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _listTrash_decorators, { kind: "method", name: "listTrash", static: false, private: false, access: { has: obj => "listTrash" in obj, get: obj => obj.listTrash }, metadata: _metadata }, null, _instanceExtraInitializers);
             if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
         }
         static Config = Config;
         static inject = ['typert', 'storageDomain', 'workspaceRegistry', 'sessionPersistence'];
-        distiller = __runInitializers(this, _instanceExtraInitializers);
+        distillFiles = __runInitializers(this, _instanceExtraInitializers);
+        distilling = new Set();
+        distiller;
         purger;
         operationLog;
         action = new AsyncLocalStorage();
         domainPromise;
         persistenceHome;
         sessions = new Map();
+        writes = new Set();
         boundary = Promise.resolve();
         stopped = false;
         startupTimer;
@@ -120,10 +128,24 @@ let TrashService = (() => {
                 return persistence;
             };
             this.distiller = new SessionDistiller(dependencies.reader ?? sessionReader(persistence, id => this.purger.home(id)), dependencies.resolveAgent ?? services.resolveAgent, config.distillDir, dependencies.timeoutMs, dependencies.writeArtifact, dependencies.llm ?? llmService(ctx), dependencies.transcript ?? transcriptReader(persistence));
+            this.distillFiles = new DistillFilesCatalog(() => this.logHome(), config.distillDir, async () => {
+                const directories = [];
+                for (const snapshot of await persistence().list()) {
+                    if (!snapshot.header.cwd || !isAbsolute(snapshot.header.cwd))
+                        continue;
+                    try {
+                        directories.push({ directory: join(snapshot.header.cwd, 'd-trash-distill'),
+                            protectedHome: await this.purger.home(snapshot.header.id) });
+                    }
+                    catch { /* an unvalidated session cannot authorize a directory scan */ }
+                }
+                return directories;
+            }, () => this.warnDistillCatalog());
             ctx.effect(() => async () => {
                 this.stopped = true;
                 this.distiller.dispose();
                 clearTimeout(this.startupTimer);
+                await Promise.all([...this.sessions.values()]);
                 await this.exclusive(async () => {
                     // An unsuccessful open owns no handle; close failures still propagate.
                     const domain = await this.domainPromise?.catch(() => undefined);
@@ -289,29 +311,58 @@ let TrashService = (() => {
             }, 'summary', () => `${deleted} deleted, ${failed} failed, ${deferred} queued`));
         }
         async distillSession(sessionId) {
-            if (this.stopped)
-                throw new Error('Trash Host is unloading');
-            return this.forSession(sessionId, async () => {
-                await this.operationLog.write('distill', sessionId, 'started', 'ok');
-                try {
-                    if (this.stopped)
-                        throw new Error('Trash Host is unloading');
-                    const record = (await this.domain()).table('trash').get(sessionId);
-                    if (record?.purge || record?.deferredAt !== undefined) {
-                        throw new Error('Session has pending cleanup');
+            if (this.distilling.has(sessionId)) {
+                const error = new DistillError('gate', sessionId, 'Already distilling this session; wait for the running task');
+                await this.operationLog.write('distill', sessionId, 'failed', 'failed', distillFailureReason(error));
+                throw error;
+            }
+            this.distilling.add(sessionId);
+            try {
+                return await this.forSession(sessionId, async () => {
+                    await this.operationLog.write('distill', sessionId, 'started', 'ok');
+                    try {
+                        if (this.stopped)
+                            throw new Error('Trash Host is unloading');
+                        const record = (await this.domain()).table('trash').get(sessionId);
+                        if (record?.purge || record?.deferredAt !== undefined) {
+                            throw new Error('Session has pending cleanup');
+                        }
+                        const result = await this.distiller.run(sessionId);
+                        try {
+                            await this.distillFiles.remember(dirname(result.path), await this.logHome(sessionId));
+                        }
+                        catch {
+                            this.warnDistillCatalog();
+                        }
+                        await this.operationLog.write('distill', sessionId, 'completed', 'ok', result.mode);
+                        return result;
                     }
-                    const result = await this.distiller.run(sessionId);
-                    await this.operationLog.write('distill', sessionId, 'completed', 'ok', result.mode);
-                    return result;
-                }
-                catch (error) {
-                    const failure = error instanceof DistillError ? error : new DistillError('gate', sessionId, error);
-                    // Provider/reader errors are untrusted and can echo prompt text or credentials.
-                    // Keep the full cause on the rejected request, but persist only structural diagnosis.
-                    await this.operationLog.write('distill', sessionId, 'failed', 'failed', `Distill [${failure.stage}] (${sessionId})${failure.mode ? ` [mode=${failure.mode}]` : ''}: request failed; details returned to caller`);
-                    throw failure;
-                }
-            });
+                    catch (error) {
+                        const failure = error instanceof DistillError ? error : new DistillError('gate', sessionId, error);
+                        let reason;
+                        try {
+                            reason = distillFailureReason(failure);
+                        }
+                        catch {
+                            reason = `Distill [${failure.stage}]: error reason could not be normalized`;
+                        }
+                        await this.operationLog.write('distill', sessionId, 'failed', 'failed', reason);
+                        throw failure;
+                    }
+                }, true);
+            }
+            finally {
+                this.distilling.delete(sessionId);
+            }
+        }
+        warnDistillCatalog() {
+            try {
+                this.ctx.logger.warn('Saved distill artifact, but directory catalog update failed');
+            }
+            catch { /* best effort */ }
+        }
+        async listDistillFiles() {
+            return this.distillFiles.list();
         }
         async report(sessionId, stage, result, error) {
             await this.operationLog.write(this.action.getStore() ?? 'removeFromTrash', sessionId, stage, result, error);
@@ -394,6 +445,8 @@ let TrashService = (() => {
             }
         }
         async purgeSession(sessionId) {
+            if (this.distilling.has(sessionId))
+                throw new PurgeError(sessionId, 'gate', 'Session is distilling; wait for the running task');
             const table = (await this.domain()).table('trash');
             const registry = this.workspaceRegistry();
             let record = table.get(sessionId);
@@ -529,19 +582,24 @@ let TrashService = (() => {
             return opening;
         }
         /** Register synchronously so later calls cannot overtake an awaiting job. */
-        forSession(sessionId, job) {
+        forSession(sessionId, job, background = false) {
+            if (!background && this.distilling.has(sessionId))
+                return Promise.reject(new Error('Session is distilling; wait for the running task'));
             const result = Promise.all([this.boundary, this.sessions.get(sessionId)]).then(job);
             const settled = result.then(() => { }, () => { });
             this.sessions.set(sessionId, settled);
+            if (!background)
+                this.writes.add(settled);
             void settled.then(() => {
+                this.writes.delete(settled);
                 if (this.sessions.get(sessionId) === settled)
                     this.sessions.delete(sessionId);
             });
             return result;
         }
-        /** Fence earlier sessions and force every later session to wait for us. */
+        /** Fence earlier writes; generation waits remain outside the mutation boundary. */
         exclusive(job) {
-            const result = Promise.all([this.boundary, ...this.sessions.values()]).then(job);
+            const result = Promise.all([this.boundary, ...this.writes]).then(job);
             this.boundary = result.then(() => { }, () => { });
             return result;
         }

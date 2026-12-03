@@ -46,12 +46,19 @@
     "distillRunning": "正在提炼并保存 Markdown…",
     "distillFailed": "提炼失败，会话未收进回收站。已发送的提炼问答可能保留或继续，插件不会取消会话。可重试或选择仍然直接收进：{reason}",
     "distillFileHint": "已保存的 Markdown 路径",
-    "distillSaved": "已保存的 Markdown 文件",
+    "distillSaved": "提炼产物",
     "distillModeLlm": "来源：插件 LLM 摘要（已筛选转录）",
     "distillModeSession": "来源：会话内问答（追加一轮）",
     "distillStats": "消息：原始 {original} / 保留 {retained} · 截断：{truncated}",
     "distillStatsHost": "使用会话自身上下文；无转录统计",
     "distillYes": "是",
-    "distillNo": "否"
+    "distillNo": "否",
+    "distillTasks": "后台提炼任务",
+    "distillRetry": "重试",
+    "distillAlreadyRunning": "该会话已在提炼中，请在回收站面板查看进度。",
+    "distillRefresh": "刷新产物",
+    "distillFilesFailed": "未能加载全部提炼产物：{reason}",
+    "distillFilesEmpty": "暂无已保存的提炼产物。",
+    "distillStatsDetail": "文本消息：{text} · 省略最早消息：{omitted} · 截断消息：{truncatedMessages} · 输入字符：{chars}"
   }
 }

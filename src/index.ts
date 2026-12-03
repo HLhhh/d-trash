@@ -5,10 +5,12 @@ import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
 import Schema from '@deepseek-ai/schemastery'
-import { SessionDistiller, DistillError, type DistillReader, type DistillLlm, type ResolveAgent, type ArtifactWriter } from './distill.js'
+import { SessionDistiller, DistillError, distillFailureReason, type DistillReader, type DistillLlm, type ResolveAgent, type ArtifactWriter } from './distill.js'
 import type { TranscriptReader } from './distill-transcript.js'
 import { sessionReader, sessionServices, llmService, transcriptReader } from './distill-host.js'
-import type { DistillResult } from './types.js'
+import { dirname, isAbsolute, join } from 'node:path'
+import { DistillFilesCatalog } from './distill-files.js'
+import type { DistillFiles, DistillResult } from './types.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SessionPurger, PurgeError, type PurgeIntent } from './purge.js'
@@ -60,6 +62,8 @@ export default class TrashService extends TypertRemoteService {
   static Config = Config
   static inject = ['typert', 'storageDomain', 'workspaceRegistry', 'sessionPersistence']
 
+  private readonly distillFiles: DistillFilesCatalog
+  private readonly distilling = new Set<SessionId>()
   private readonly distiller: SessionDistiller
   private readonly purger: SessionPurger
   private readonly operationLog: OperationLog
@@ -67,6 +71,7 @@ export default class TrashService extends TypertRemoteService {
   private domainPromise?: Promise<Domain<typeof trashDomain>>
   private persistenceHome?: string
   private readonly sessions = new Map<SessionId, Promise<void>>()
+  private readonly writes = new Set<Promise<void>>()
   private boundary: Promise<void> = Promise.resolve()
   private stopped = false
   private startupTimer?: ReturnType<typeof setTimeout>
@@ -90,10 +95,21 @@ export default class TrashService extends TypertRemoteService {
     this.distiller = new SessionDistiller(dependencies.reader ?? sessionReader(persistence, id => this.purger.home(id)),
       dependencies.resolveAgent ?? services.resolveAgent, config.distillDir,
       dependencies.timeoutMs, dependencies.writeArtifact, dependencies.llm ?? llmService(ctx), dependencies.transcript ?? transcriptReader(persistence))
+    this.distillFiles = new DistillFilesCatalog(() => this.logHome(), config.distillDir, async () => {
+      const directories: { directory: string; protectedHome: string }[] = []
+      for (const snapshot of await persistence().list()) {
+        if (!snapshot.header.cwd || !isAbsolute(snapshot.header.cwd)) continue
+        try { directories.push({ directory: join(snapshot.header.cwd, 'd-trash-distill'),
+          protectedHome: await this.purger.home(snapshot.header.id) }) }
+        catch { /* an unvalidated session cannot authorize a directory scan */ }
+      }
+      return directories
+    }, () => this.warnDistillCatalog())
     ctx.effect(() => async () => {
       this.stopped = true
       this.distiller.dispose()
       clearTimeout(this.startupTimer)
+      await Promise.all([...this.sessions.values()])
       await this.exclusive(async () => {
         // An unsuccessful open owns no handle; close failures still propagate.
         const domain = await this.domainPromise?.catch(() => undefined)
@@ -250,8 +266,13 @@ export default class TrashService extends TypertRemoteService {
 
   @Remote('distillSession')
   async distillSession(sessionId: SessionId): Promise<DistillResult> {
-    if (this.stopped) throw new Error('Trash Host is unloading')
-    return this.forSession(sessionId, async () => {
+    if (this.distilling.has(sessionId)) {
+      const error = new DistillError('gate', sessionId, 'Already distilling this session; wait for the running task')
+      await this.operationLog.write('distill', sessionId, 'failed', 'failed', distillFailureReason(error))
+      throw error
+    }
+    this.distilling.add(sessionId)
+    try { return await this.forSession(sessionId, async () => {
       await this.operationLog.write('distill', sessionId, 'started', 'ok')
       try {
         if (this.stopped) throw new Error('Trash Host is unloading')
@@ -260,17 +281,27 @@ export default class TrashService extends TypertRemoteService {
           throw new Error('Session has pending cleanup')
         }
         const result = await this.distiller.run(sessionId)
+        try { await this.distillFiles.remember(dirname(result.path), await this.logHome(sessionId)) }
+        catch { this.warnDistillCatalog() }
         await this.operationLog.write('distill', sessionId, 'completed', 'ok', result.mode)
         return result
       } catch (error) {
         const failure = error instanceof DistillError ? error : new DistillError('gate', sessionId, error)
-        // Provider/reader errors are untrusted and can echo prompt text or credentials.
-        // Keep the full cause on the rejected request, but persist only structural diagnosis.
-        await this.operationLog.write('distill', sessionId, 'failed', 'failed',
-          `Distill [${failure.stage}] (${sessionId})${failure.mode ? ` [mode=${failure.mode}]` : ''}: request failed; details returned to caller`)
+        let reason: string
+        try { reason = distillFailureReason(failure) } catch { reason = `Distill [${failure.stage}]: error reason could not be normalized` }
+        await this.operationLog.write('distill', sessionId, 'failed', 'failed', reason)
         throw failure
       }
-    })
+    }, true) } finally { this.distilling.delete(sessionId) }
+  }
+
+  private warnDistillCatalog(): void {
+    try { this.ctx.logger.warn('Saved distill artifact, but directory catalog update failed') } catch { /* best effort */ }
+  }
+
+  @Remote('listDistillFiles')
+  async listDistillFiles(): Promise<DistillFiles> {
+    return this.distillFiles.list()
   }
 
   private async report(sessionId: SessionId | null, stage: string, result: string, error?: unknown): Promise<void> {
@@ -341,6 +372,7 @@ export default class TrashService extends TypertRemoteService {
   }
 
   private async purgeSession(sessionId: SessionId): Promise<boolean> {
+    if (this.distilling.has(sessionId)) throw new PurgeError(sessionId, 'gate', 'Session is distilling; wait for the running task')
     const table = (await this.domain()).table('trash')
     const registry = this.workspaceRegistry()
     let record = table.get(sessionId)
@@ -463,19 +495,22 @@ export default class TrashService extends TypertRemoteService {
   }
 
   /** Register synchronously so later calls cannot overtake an awaiting job. */
-  private forSession<T>(sessionId: SessionId, job: () => Promise<T>): Promise<T> {
+  private forSession<T>(sessionId: SessionId, job: () => Promise<T>, background = false): Promise<T> {
+    if (!background && this.distilling.has(sessionId)) return Promise.reject(new Error('Session is distilling; wait for the running task'))
     const result = Promise.all([this.boundary, this.sessions.get(sessionId)]).then(job)
     const settled = result.then(() => {}, () => {})
     this.sessions.set(sessionId, settled)
+    if (!background) this.writes.add(settled)
     void settled.then(() => {
+      this.writes.delete(settled)
       if (this.sessions.get(sessionId) === settled) this.sessions.delete(sessionId)
     })
     return result
   }
 
-  /** Fence earlier sessions and force every later session to wait for us. */
+  /** Fence earlier writes; generation waits remain outside the mutation boundary. */
   private exclusive<T>(job: () => Promise<T>): Promise<T> {
-    const result = Promise.all([this.boundary, ...this.sessions.values()]).then(job)
+    const result = Promise.all([this.boundary, ...this.writes]).then(job)
     this.boundary = result.then(() => {}, () => {})
     return result
   }

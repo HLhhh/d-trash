@@ -37,7 +37,7 @@ async function fixture(options = {}) {
   ctx.provide('workspaceRegistry', { get archivedSessionIds() { return [...archived] }, list: () => [{ sessionIds: [...members] }],
     async archiveSession(id) { calls.push(['trash', id]); archived.add(id) }, async unarchiveSession(id) { archived.delete(id) } })
   ctx.provide('sessionPersistence', { async stat(id) { return { header: { id }, location: { kind: 'jsonl', path: join(home, 'sessions', 'project', id, 'session.v4.jsonl') } } },
-    async list() { return [] }, open() { assert.fail('Injected metadata reader must be used') }, create() { assert.fail('No task session creation') } })
+    async list() { return options.discover ? ['a', 'b'].map(id => ({ header: source(id) })) : [] }, open() { assert.fail('Injected metadata reader must be used') }, create() { assert.fail('No task session creation') } })
   const source = id => ({ id, title: `Title ${id}`, createdAt: 1, cwd, protectedHome: home })
   const deps = {
     reader: options.reader ? (id, signal) => options.reader(id, signal, source) : async id => source(id),
@@ -115,8 +115,8 @@ for (const variant of ['timeout', 'unload']) await test(`${variant} stops waitin
 await test('repeat distillation uses unique messages and exclusive files; same id serializes, other ids overlap', async () => {
   const started = barrier(), hold = barrier(); let a = 0
   const f = await fixture({ answer: async agent => { const label = agent.session.id === 'a' ? `a${++a}` : 'b'; if (label === 'a1') { started.resolve(); await hold.promise } return [{ type: 'text', text: label }] } })
-  try { const one = f.trash.distillSession('a'); await started.promise; const two = f.trash.distillSession('a'), b = await f.trash.distillSession('b'); assert.match(await readFile(b.path, 'utf8'), /\n\nb\n$/)
-    hold.resolve(); const [r1, r2] = await Promise.all([one, two]); assert.notEqual(r1.path, r2.path); assert.match(await readFile(r1.path, 'utf8'), /\n\na1\n$/); assert.match(await readFile(r2.path, 'utf8'), /\n\na2\n$/)
+  try { const one = f.trash.distillSession('a'); await started.promise; await assert.rejects(f.trash.distillSession('a'), /Already distilling/); const b = await f.trash.distillSession('b'); assert.match(await readFile(b.path, 'utf8'), /\n\nb\n$/)
+    hold.resolve(); const r1 = await one, r2 = await f.trash.distillSession('a'); assert.notEqual(r1.path, r2.path); assert.match(await readFile(r1.path, 'utf8'), /\n\na1\n$/); assert.match(await readFile(r2.path, 'utf8'), /\n\na2\n$/)
     assert.notEqual(f.agents.get('a').sent[0].id, f.agents.get('a').sent[1].id)
   } finally { hold.resolve(); await f.close() }
 })
@@ -317,4 +317,186 @@ await test('unadmitted/wrong-id prompts, pre-request assistant and synchronous s
     } finally { await f.close() }
   }
 })
-console.log(`PASS: all ${count} distill groups; source-session turns and resolve-only LLM fallback (synthetic model/profile)`)
+
+// Every turn rejection must leave a useful, body-free durable diagnosis.
+async function auditFailure(f, pattern) {
+  const rows = (await readFile(join(f.home, 'logs', 'trash.log'), 'utf8')).trim().split('\n').map(JSON.parse)
+  const reason = rows.filter(row => row.action === 'distill' && row.result === 'failed').at(-1)?.reason
+  assert.match(reason, pattern)
+  assert.match(reason, /Distill \[turn\]|Distill \[gate\]/)
+  assert.doesNotMatch(reason, /details returned to caller|TRANSCRIPT_PAYLOAD|SUMMARY_PAYLOAD|reasoning payload|useful output payload/)
+}
+const turnFailures = [
+  ['sequence', 'sequence', /Invalid session sequence boundary/, a => { a.session.seq = NaN }],
+  ['sequence-read', 'sequence', /sequence read failed/, a => { Object.defineProperty(a.session, 'seq', { get() { throw Error('sequence read failed') } }) }],
+  ['subscription', 'subscribe', /event subscription failed/, a => { a.ctx.on = () => { throw Error('event subscription failed') } }],
+  ['send', 'send', /send failed.*transport unavailable/, a => { a.send = () => { throw Error('send failed', { cause: Error('transport unavailable') }) } }],
+  ['body-error', 'send', /send failed.*body omitted/, a => { a.send = () => { throw Object.assign(Error('send failed: transcript: TRANSCRIPT_PAYLOAD'), { response: 'SUMMARY_PAYLOAD' }) } }],
+  ['cause-body', 'send', /send failed.*cause:.*provider refused/, a => { a.send = () => { throw Error('send failed', { cause: Error('provider refused; body: TRANSCRIPT_PAYLOAD') }) } }],
+  ['structured-echo', 'send', /send failed.*body omitted/, a => { a.send = () => { throw Object.assign(Error('send failed: TRANSCRIPT_PAYLOAD'), { transcript: 'TRANSCRIPT_PAYLOAD' }) } }],
+  ['multiline-diagnosis', 'send', /transport failed[\s\S]*connection refused/, a => { a.send = () => { throw Error('send failed', { cause: Error('transport failed\nreason: connection refused') }) } }],
+  ['own-before-start', 'bind', /Cannot identify/, (a, m) => { a.emit('user/message', m) }],
+  ['invalid-start', 'bind', /invalid turn\/start/, a => { a.emit('turn/start', { turn: NaN }) }],
+  ['duplicate-own', 'bind', /Cannot identify/, (a, m) => { a.emit('turn/start', { turn: 1 }); a.emit('user/message', m); a.emit('user/message', m) }],
+  ['no-admission', 'completion', /request was not admitted/, a => { a.emit('turn/start', { turn: 1 }); a.emit('turn/end', { turn: 1, reason: { kind: 'completed' } }) }],
+  ['wrong-id', 'completion', /Concurrent input/, (a, m) => { a.emit('turn/start', { turn: 1 }); a.emit('user/message', { ...m, id: 'other' }); a.emit('turn/end', { turn: 1, reason: { kind: 'completed' } }) }],
+  ['before-request', 'completion', /before our request was admitted/, (a, m) => { a.emit('turn/start', { turn: 1 }); a.emit('assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'SUMMARY_PAYLOAD' }] } }); a.emit('user/message', m); a.emit('turn/end', { turn: 1, reason: { kind: 'completed' } }) }],
+  ['invalid-event-seq', 'bind', /Invalid session event sequence/, a => { for (const callback of a.listeners) callback(a.session, { seq: NaN, type: 'turn/start', data: { turn: 1 } }) }],
+  ['malformed-event', 'bind', /Cannot read|undefined/, a => { a.emit('turn/start', undefined) }],
+]
+for (const [name, phase, pattern, inject] of turnFailures) await test(`audit turn ${name} preserves phase/reason and omits body`, async () => {
+  const f = await fixture()
+  try {
+    const a = f.agents.get('a')
+    if (['sequence', 'sequence-read', 'subscription', 'send', 'body-error', 'cause-body', 'structured-echo', 'multiline-diagnosis'].includes(name)) inject(a)
+    else a.send = m => inject(a, m)
+    await assert.rejects(f.trash.distillSession('a'), /Distill \[turn\]/)
+    await auditFailure(f, pattern); await auditFailure(f, new RegExp(`Turn \\[${phase}\\]`))
+    assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); assert.equal(a.listeners.size, 0)
+  } finally { await f.close() }
+})
+for (const [name, pattern, mutate] of [
+  ['active', /active or has pending input/, a => { a.status = 'running' }],
+  ['nextTurn', /pending input/, a => { a.inbox.nextTurn.push('TRANSCRIPT_PAYLOAD') }],
+  ['nextStep', /pending input/, a => { a.inbox.nextStep.push('TRANSCRIPT_PAYLOAD') }],
+  ['cleanup', /Turn \[cleanup\].*listener disposal failed.*unsubscribe failed/, a => { const on = a.ctx.on; a.ctx.on = (...args) => { const off = on(...args); return () => { off(); throw Error('unsubscribe failed') } } }],
+]) await test(`audit turn ${name}`, async () => {
+  const f = await fixture()
+  try { mutate(f.agents.get('a')); await assert.rejects(f.trash.distillSession('a')); await auditFailure(f, pattern); assert.equal(f.medium.size, 0) }
+  finally { await f.close() }
+})
+for (const [name, pattern, content, extra] of [
+  ['empty', /No assistant text summary/, []],
+  ['reasoning', /No assistant text summary/, [{ type: 'reasoning', text: 'reasoning payload' }]],
+  ['oversize', /Summary exceeds output limit/, [{ type: 'text', text: 'SUMMARY_PAYLOAD'.repeat(5000) }]],
+  ['none', /NO_REUSABLE_CONTENT/, [{ type: 'text', text: 'NO_REUSABLE_CONTENT SUMMARY_PAYLOAD' }]],
+  ['tool-block', /attempted a tool call/, [{ type: 'text', text: 'SUMMARY_PAYLOAD' }, { type: 'tool-call' }]],
+  ['tool-event', /attempted a tool call/, [], (a, turn) => a.emit('tool/call', { turn })],
+  ['interrupted', /response was interrupted/, [], (a, turn) => a.emit('assistant/message', { turn, interrupted: true, message: { content: [{ type: 'text', text: 'SUMMARY_PAYLOAD' }] } })],
+  ['foreign-input', /Concurrent input/, [], a => a.emit('user/message', { id: 'foreign', content: [{ type: 'text', text: 'TRANSCRIPT_PAYLOAD' }] })],
+  ['not-completed', /turn did not complete: error/, [], () => { throw Error('TRANSCRIPT_PAYLOAD') }],
+]) await test(`audit turn ${name} result rejection`, async () => {
+  const f = await fixture({ answer: async (a, turn) => { extra?.(a, turn); return content } })
+  try { await assert.rejects(f.trash.distillSession('a')); await auditFailure(f, pattern); assert.equal(f.medium.size, 0) }
+  finally { await f.close() }
+})
+for (const variant of ['timeout', 'unload']) await test(`audit turn wait ${variant}`, async () => {
+  const hold = barrier(), started = barrier(), keep = setInterval(() => {}, 1000)
+  const f = await fixture({ timeoutMs: variant === 'timeout' ? 15 : 300000, answer: async () => { started.resolve(); await hold.promise; return [{ type: 'text', text: 'SUMMARY_PAYLOAD' }] } })
+  try {
+    const task = f.trash.distillSession('a'), rejected = assert.rejects(task)
+    await started.promise; if (variant === 'unload') await f.ctx.fiber.dispose()
+    await rejected; await auditFailure(f, variant === 'timeout' ? /Turn \[wait\].*timed out/ : /Turn \[wait\].*unloading/)
+    hold.resolve(); await tick(); assert.deepEqual(await readdir(f.cwd), [])
+  } finally { hold.resolve(); clearInterval(keep); await f.close() }
+})
+
+const { DistillFilesCatalog } = await import('../dist/distill-files.js')
+await test('disk artifacts aggregate different cwd directories, survive catalog/Client restart and source removal, and reflect disk deletion', async () => {
+  const f = await fixture({ reader: async (id, signal, source) => {
+    const value = source(id)
+    if (id === 'b') { value.cwd = join(value.cwd, 'second'); await mkdir(value.cwd, { recursive: true }) }
+    return value
+  } })
+  try {
+    const a = await f.trash.distillSession('a'), b = await f.trash.distillSession('b')
+    const first = await f.trash.listDistillFiles()
+    assert.deepEqual(new Set(first.files.map(x => x.path)), new Set([a.path, b.path])); assert.deepEqual(first.warnings, [])
+    assert.equal(first.files[0].mode, 'session'); assert.equal(first.files[0].transcript, null)
+    assert.ok(first.files.every(x => x.name.endsWith('-distill.md') && Number.isFinite(Date.parse(x.generatedAt))))
+    assert.doesNotMatch(JSON.stringify(first), /Core a|Core b|summary|Title/)
+    const restarted = new DistillFilesCatalog(async () => f.home, '', async () => [], assert.fail)
+    assert.deepEqual((await restarted.list()).files, first.files)
+    await rm(a.path)
+    await symlink(b.path, join(f.cwd, 'd-trash-distill', 'linked-distill.md'))
+    await writeFile(join(f.cwd, 'd-trash-distill', 'unknown-distill.md'), '# Not an artifact\nSUMMARY_PAYLOAD')
+    assert.deepEqual((await restarted.list()).files.map(x => x.path), [b.path])
+    assert.equal(f.medium.size, 0)
+  } finally { await f.close() }
+})
+await test('configured and pre-index cwd directories discover existing artifacts without generating again; symlink paths are refused', async () => {
+  const f = await fixture()
+  try {
+    const result = await f.trash.distillSession('a')
+    const configured = join(f.root, 'configured'); await mkdir(configured)
+    const copy = join(configured, 'existing-distill.md'); await writeFile(copy, await readFile(result.path))
+    const catalog = new DistillFilesCatalog(async () => f.home, configured,
+      async () => [{ directory: join(f.cwd, 'd-trash-distill'), protectedHome: f.home }], assert.fail)
+    assert.deepEqual(new Set((await catalog.list()).files.map(x => x.path)), new Set([copy, result.path]))
+    const linked = join(f.root, 'linked'); await symlink(configured, linked, 'dir')
+    const unsafe = new DistillFilesCatalog(async () => f.home, linked, async () => [], assert.fail)
+    assert.ok((await unsafe.list()).warnings.some(x => x.includes(linked)))
+    const inside = new DistillFilesCatalog(async () => f.home, join(f.home, 'sessions'), async () => [], assert.fail)
+    assert.ok((await inside.list()).warnings.some(x => x.includes('Could not scan')))
+    const file = join(f.home, 'logs', 'trash-distill-directories.jsonl')
+    await rm(file); await symlink(copy, file)
+    assert.ok((await catalog.list()).warnings.some(x => x.includes('catalog')))
+    assert.equal(f.agents.get('a').sent.length, 1)
+  } finally { await f.close() }
+})
+await test('LLM disk metadata includes the full filtering statistics and no Markdown body', async () => {
+  const f = await fixture({ fallback: true, services: { llm: { stream: successStream }, agentDefaultModel: model } })
+  try { const result = await f.trash.distillSession('a'); const listed = await f.trash.listDistillFiles()
+    assert.equal(listed.files.length, 1); assert.equal(listed.files[0].mode, 'llm'); assert.deepEqual(listed.files[0].transcript, result.transcript)
+    assert.doesNotMatch(JSON.stringify(listed), /Verified core|Verified LLM|summary/)
+  } finally { await f.close() }
+})
+await test('waiting turn never blocks list reconciliation, artifact refresh or another session write; same-session writes refuse', async () => {
+  const hold = barrier(), started = barrier()
+  const f = await fixture({ answer: async () => { started.resolve(); await hold.promise; return [{ type: 'text', text: 'Saved core' }] } })
+  const bounded = async job => { let timer; try { return await Promise.race([job, new Promise((_, reject) => { timer = setTimeout(() => reject(Error('UI operation blocked behind generation')), 1000) })]) } finally { clearTimeout(timer) } }
+  try {
+    const task = f.trash.distillSession('a'); await started.promise
+    assert.deepEqual(await bounded(f.trash.listTrash()), [])
+    assert.deepEqual((await bounded(f.trash.listDistillFiles())).files, [])
+    await bounded(f.trash.trashSession('b')); assert.equal(f.medium.has('b'), true)
+    await assert.rejects(bounded(f.trash.trashSession('a')), /is distilling/)
+    await assert.rejects(bounded(f.trash.restoreSession('a')), /is distilling/)
+    await assert.rejects(bounded(f.trash.removeFromTrash('a')), /is distilling/)
+    await assert.rejects(bounded(f.trash.distillSession('a')), /Already distilling/)
+    assert.equal(f.agents.get('a').sent.length, 1)
+    hold.resolve(); await task; await f.trash.trashSession('a'); assert.equal(f.medium.has('a'), true)
+  } finally { hold.resolve(); await f.close() }
+})
+
+await test('cleanup failures preserve the primary turn cause as well as unsubscribe diagnosis', async () => {
+  const f = await fixture({ answer: async () => [] })
+  try {
+    const a = f.agents.get('a'), on = a.ctx.on
+    a.ctx.on = (...args) => { const off = on(...args); return () => { off(); throw Error('unsubscribe failed') } }
+    await assert.rejects(f.trash.distillSession('a'))
+    await auditFailure(f, /Turn \[cleanup\].*unsubscribe failed.*No assistant text summary/)
+    assert.equal(f.medium.size, 0)
+  } finally { await f.close() }
+})
+
+for (const [reason, expected] of [
+  [{ kind: 'error', error: { message: 'provider rate limit', code: 'RATE_LIMITED', status: 429 } }, /code=RATE_LIMITED.*status=429.*provider rate limit/],
+  [{ kind: 'error', error: { message: 'provider refused; transcript: TRANSCRIPT_PAYLOAD', code: 'INVALID_REQUEST', body: 'SUMMARY_PAYLOAD' } }, /INVALID_REQUEST.*provider refused/],
+  [{ kind: 'aborted', reason: { kind: 'user' } }, /aborted.*Cancellation \[user\]/],
+  [{ kind: 'aborted', reason: { kind: 'hook', reason: 'policy gate failed; body: TRANSCRIPT_PAYLOAD' } }, /Cancellation \[hook\].*policy gate failed/],
+  ...['blocked', 'max-tokens', 'interrupted', 'forked', 'hook-policy'].map(kind => [{ kind }, new RegExp(`turn did not complete: ${kind}`)]),
+  [{ kind: 'unknown body TRANSCRIPT_PAYLOAD' }, /turn did not complete: unknown/],
+]) await test(`audit structured turn/end ${reason.kind}`, async () => {
+  const f = await fixture()
+  try {
+    const a = f.agents.get('a')
+    a.send = m => { a.emit('turn/start', { turn: 1 }); a.emit('user/message', m); a.emit('turn/end', { turn: 1, reason }) }
+    await assert.rejects(f.trash.distillSession('a')); await auditFailure(f, expected)
+    assert.equal(a.listeners.size, 0); assert.equal(f.medium.size, 0); assert.deepEqual(await readdir(f.cwd), [])
+  } finally { await f.close() }
+})
+
+await test('Host discovers legacy disk artifacts from validated persistence headers without a catalog or a new model call', async () => {
+  const f = await fixture({ discover: true })
+  try {
+    const result = await f.trash.distillSession('a')
+    await rm(join(f.home, 'logs', 'trash-distill-directories.jsonl'))
+    f.trash.distillFiles.directories.clear()
+    const files = await f.trash.listDistillFiles()
+    assert.deepEqual(files.files.map(file => file.path), [result.path]); assert.deepEqual(files.warnings, [])
+    assert.equal(f.agents.get('a').sent.length, 1); assert.equal(f.medium.size, 0)
+  } finally { await f.close() }
+})
+
+console.log(`PASS: all ${count} distill groups including staged audit failures, persistent disk artifacts and nonblocking Host fences`)

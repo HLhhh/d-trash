@@ -19,6 +19,15 @@ export interface TurnEvent {
         interrupted?: boolean;
         reason?: {
             kind: string;
+            error?: {
+                message: string;
+                code?: string;
+                status?: number;
+            };
+            reason?: {
+                kind: string;
+                reason?: string;
+            };
         };
         message?: {
             content: readonly {

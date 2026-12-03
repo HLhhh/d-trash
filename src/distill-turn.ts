@@ -5,7 +5,8 @@ interface Message { id: string; role: 'user'; source: { kind: 'user' }; content:
 export interface TurnEvent {
   seq: number
   type: string
-  data: { turn?: number; id?: string; interrupted?: boolean; reason?: { kind: string };
+  data: { turn?: number; id?: string; interrupted?: boolean; reason?: { kind: string; error?: { message: string; code?: string; status?: number };
+      reason?: { kind: string; reason?: string } };
     message?: { content: readonly { type: string; text?: string }[] } }
 }
 /** Public rc.5 Agent subset. Never owns/cancels/disposes the shared Agent. */
@@ -29,52 +30,87 @@ export function validateSummary(body: string): void {
 
 /** Subscribe before sending; correlate durable events, never the last assistant. */
 export async function distillTurn(agent: DistillAgent, signal: AbortSignal): Promise<{ body: string; requestId: string }> {
-  signal.throwIfAborted()
-  if (agent.status !== 'idle' || agent.inbox.nextTurn.length || agent.inbox.nextStep.length) {
-    throw new Error('Session is active or has pending input; wait until it is idle, then retry')
-  }
-  const requestId = `d-trash-distill-${randomUUID()}`
-  const boundary = agent.session.seq
+  let phase = 'admission'
+  let failure: unknown
   let dispose: (() => void) | undefined, abort: (() => void) | undefined
   try {
+    signal.throwIfAborted()
+    if (agent.status !== 'idle' || agent.inbox.nextTurn.length || agent.inbox.nextStep.length) {
+      throw new Error('Session is active or has pending input; wait until it is idle, then retry')
+    }
+    phase = 'sequence'
+    const boundary = agent.session.seq
+    if (!Number.isSafeInteger(boundary) || boundary < 0) throw new Error('Invalid session sequence boundary')
+    const requestId = `d-trash-distill-${randomUUID()}`
     return await new Promise((resolve, reject) => {
       let turn: number | undefined, owned = false, invalid: string | undefined
       const texts: string[] = []
+      phase = 'subscribe'
       dispose = agent.ctx.on('session/event', (session, event) => {
-        if (signal.aborted || session !== agent.session || event.seq < boundary) return
-        const data = event.data
-        if (event.type === 'turn/start' && turn === undefined) turn = data.turn
-        if (event.type === 'user/message') {
-          if (data.id === requestId) {
-            if (owned || turn === undefined) invalid = 'Cannot identify the distillation turn'
-            owned = true
-          } else invalid = 'Concurrent input entered the distillation turn; retry after the session is idle'
-        }
-        if (data.turn === turn && event.type === 'assistant/message') {
-          if (!owned) invalid = 'Assistant answered before our request was admitted'
-          if (data.interrupted) invalid = 'Assistant response was interrupted'
-          const content = data.message?.content ?? []
-          if (content.some(block => block.type === 'tool-call')) invalid = 'Distillation attempted a tool call'
-          if (owned) texts.push(content.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n'))
-        }
-        if (data.turn === turn && event.type === 'tool/call') invalid = 'Distillation attempted a tool call'
-        if (event.type === 'turn/end' && data.turn === turn) {
-          if (!owned) invalid = 'Our distillation request was not admitted'
-          if (data.reason?.kind !== 'completed') invalid = `Distillation turn did not complete: ${data.reason?.kind ?? 'unknown'}`
-          if (invalid) { reject(new Error(invalid)); return }
-          const body = texts.join('\n').trim()
-          try { validateSummary(body); resolve({ body, requestId }) } catch (error) { reject(error) }
-        }
+        try {
+          if (signal.aborted || session !== agent.session) return
+          if (!Number.isSafeInteger(event.seq)) throw new Error('Invalid session event sequence')
+          if (event.seq < boundary) return
+          const data = event.data
+          if (event.type === 'turn/start' && turn === undefined) {
+            if (!Number.isSafeInteger(data.turn)) throw new Error('Cannot identify the distillation turn: invalid turn/start')
+            turn = data.turn
+          }
+          if (event.type === 'user/message') {
+            if (data.id === requestId) {
+              if (owned || turn === undefined) throw new Error('Cannot identify the distillation turn')
+              owned = true
+            } else invalid ??= 'Concurrent input entered the distillation turn; retry after the session is idle'
+          }
+          if (data.turn === turn && event.type === 'assistant/message') {
+            if (!owned) invalid ??= 'Assistant answered before our request was admitted'
+            if (data.interrupted) invalid ??= 'Assistant response was interrupted'
+            const content = data.message?.content ?? []
+            if (content.some(block => block.type === 'tool-call')) invalid ??= 'Distillation attempted a tool call'
+            if (owned) texts.push(content.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n'))
+          }
+          if (data.turn === turn && event.type === 'tool/call') invalid ??= 'Distillation attempted a tool call'
+          if (event.type === 'turn/end' && data.turn === turn) {
+            phase = 'completion'
+            if (!owned) invalid ??= 'Our distillation request was not admitted'
+            let endingCause: unknown
+            if (data.reason?.kind !== 'completed') {
+              const rawKind = data.reason?.kind
+              const kind = rawKind && /^[a-z][a-z0-9-]*$/.test(rawKind) ? rawKind : 'unknown'
+              let detail = ''
+              if (kind === 'error' && data.reason?.error) {
+                const error = data.reason.error
+                detail = ` [code=${error.code && /^[A-Za-z0-9_.-]+$/.test(error.code) ? error.code : 'unknown'}]`
+                if (Number.isSafeInteger(error.status)) detail += ` [status=${error.status}]`
+                endingCause = error
+              } else if (kind === 'aborted' && data.reason?.reason) {
+                const cause = data.reason.reason
+                const kind = ['user', 'parent', 'hook', 'disposed', 'legacy'].includes(cause.kind) ? cause.kind : 'unknown'
+                endingCause = new Error(`Cancellation [${kind}]${kind === 'hook' && cause.reason ? `: ${cause.reason}` : ''}`)
+              }
+              invalid ??= `Distillation turn did not complete: ${kind}${detail}`
+            }
+            if (invalid) throw new Error(invalid, { cause: endingCause })
+            phase = 'summary'
+            const body = texts.join('\n').trim()
+            validateSummary(body); resolve({ body, requestId })
+          }
+        } catch (error) { reject(new Error(`Turn [${phase === 'wait' || phase === 'send' ? 'bind' : phase}]: ${error instanceof Error ? error.message : String(error)}`, { cause: error })) }
       })
       abort = () => reject(signal.reason)
       signal.addEventListener('abort', abort, { once: true })
       signal.throwIfAborted()
-      // No await between admission checks, boundary/subscription and send.
+      phase = 'send'
       agent.send({ id: requestId, role: 'user', source: { kind: 'user' },
         content: [{ type: 'text', text: TURN_PROMPT }] }, 'next-turn', true)
+      if (phase === 'send') phase = 'wait'
     })
+  } catch (error) {
+    failure = new Error(`Turn [${phase}]: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+    throw failure
   } finally {
-    dispose?.()
-    if (abort) signal.removeEventListener('abort', abort)
+    // Remove abort even when a defective service throws during listener disposal.
+    try { dispose?.() } catch (error) { throw new Error(`Turn [cleanup]: listener disposal failed: ${error instanceof Error ? error.message : String(error)}`, { cause: failure ?? error }) }
+    finally { if (abort) signal.removeEventListener('abort', abort) }
   }
 }

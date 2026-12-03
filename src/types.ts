@@ -45,3 +45,14 @@ export interface TranscriptStats {
   truncated: boolean
   inputChars: number
 }
+
+/** Disk-backed metadata only. No Markdown body or transcript in this list. */
+export interface DistillFile {
+  path: string
+  name: string
+  generatedAt: string
+  sessionId: string
+  mode: DistillResult['mode']
+  transcript: TranscriptStats | null
+}
+export interface DistillFiles { files: DistillFile[]; warnings: string[] }

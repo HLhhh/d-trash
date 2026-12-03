@@ -633,7 +633,7 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 
 ### 目标、范围与做法
 
-本节记录按本文累计承诺逐项审计，不新增业务方案。TESTPLAN.md 为派生验收矩阵（不是第二计划源），CODEX_TESTPLAN.md 为本地执行摘要。覆盖0–4、5.1、5.2/EPERM、日志/排队/通知及末节提炼两分支；废弃协议仅审计兼容恢复。补齐10组断言缺口，修正Client测试renderer的子树卸载，校正当前协议/版本和双语日志分类；发现并修复提炼审计原样持久第三方异常的正文/凭据风险，Client继续保留原错，审计只写阶段/模式和安全失败说明。
+本节记录按本文累计承诺逐项审计，不新增业务方案。TESTPLAN.md 为派生验收矩阵（不是第二计划源），CODEX_TESTPLAN.md 为本地执行摘要。覆盖0–4、5.1、5.2/EPERM、日志/排队/通知及末节提炼两分支；废弃协议仅审计兼容恢复。补齐10组断言缺口，修正Client测试renderer的子树卸载，校正当前协议/版本和双语日志分类；发现并修复提炼审计原样持久第三方异常的正文/凭据风险，Client继续保留原错，当时审计只写阶段/模式和安全失败说明；该策略已废弃，因丢失诊断原因，由下方 2026-12-03 修订替代。
 
 ### 验收标准与结果
 
@@ -642,3 +642,25 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 ### 明确不做什么
 
 不改DSH核心/profile、不install_bundle、不运行真实profile boot、不碰真实会话或真实 ~/.Trash、不运行真实模型、不声称GUI/Windows真机复验；不把拒绝改成静默成功、不削弱门禁、不伪造产物。并行工作流更新的LLM分支按本文最新修订纳入审计，不记为本轮审计修复；本轮未执行commit/push。
+
+
+## 第 5 期提炼 UX 与审计修订 — 已交付（2026-12-03，隔离验收）
+
+### 目标与范围
+
+修复失败审计丢原因、等待模型占住确认框、文件回执重载丢失三处问题。保留源会话问答/resolve-only LLM、成功写 md 后才收进、直接收进不提炼。旧「确认框全程等待、行卸载禁止后续收进、产物仅 Client 内存」已废弃：它们阻塞操作并让真实文件难以发现。旧「日志只写 request failed」已废弃：正文需规范化，阶段化错误原因必须可追踪。
+
+### 做法
+
+1. 失败审计记录 DistillError 实际 message/cause；对结构化字段及带标签/多行正文回显规范化，不序列化 stack/响应对象。turn admission/seq/subscription/send/binding/completion/summary/wait/cleanup 具体原因均能入审计；异步回调异常接入拒绝路径，首个污染原因保留；turn/end error 的实际 message/code/status 和 aborted 取消原因也进入 cause。日志仍 best effort，不改变失败结果。
+2. Client 插件共享 per-sessionId 后台任务，点击立即收起确认框和菜单，面板显示独立任务状态；行/面板卸载、条目刷新不丢进度。成功保存后自动调用既有 trashSession；失败提供可读原因、显式重试/直接收进；保存后收进失败仅重试收进。重复点击不给第二轮 UUID/发送。
+3. Host 复用 forSession 顺序与即时 distilling 去重，长时间生成独立于全局写屏障等待集合，列表及其它会话操作继续；同会话冲突写入/清理拒绝。卸载等待全部任务后关闭 domain。5.1/5.2 的平台/锁/凭据/移动实现不改。
+4. 新 Remote listDistillFiles 扫描 canonical 配置目录、校验 stat 的源 cwd 默认目录及持久目录登记，聚合不同 cwd；成功保存后登记目录，登记失败仅 warning。面板独立显示真实文件名、完整可选择复制路径、时间、来源 mode、可用筛选统计，可刷新，独立于回收站条目的清空/重载。扫描不返回正文、不移动/删除产物、不信任登记内容；逐项问题可见 warning，陈旧响应不能覆盖新扫描。
+
+### 验收标准与结果
+
+build、npm test、清除 DSH_PROFILE_DIR 的安装版 rc.5 test:discovery、npm pack --dry-run --json --cache /tmp/d-trash-distill-ux-npm-cache 全部通过，分发清单断言包含新增运行资源。回归逐类注入 turn 失败并检查真实 JSONL reason 含具体原因且无正文；验证不同会话/列表不等模型、同会话重复与冲突拒绝、立即关框、行卸载自动完成、失败显式操作、已存文件重试、目录聚合/登记重载/旧文件发现/磁盘删除/路径拒绝/来源统计。最终命令与计数见本地 CODEX_DISTILL_UX.md；历史变异和真机记录不冒充本轮复验。
+
+### 明确不做什么
+
+不改 DSH 核心/profile、不 install_bundle、不操作真实会话或真实系统回收站、不发布/推送；包名 d-trash、内部 trash、原 domain version 1、版本 0.3.2 不变。不增加跨进程强一致、硬容量上限、断电事务、自动 guard/残缺文件清理承诺。任务编排仅本次 Client 生命周期有效，完整 Client 重载不恢复自动收进；目录登记定位依赖可靠 stat home 或源元数据，均丢失时不猜路径。真实模型/live Agent、GUI、Windows 原生验收仍未完成，不扩大 rc.2/rc.5 与平台边界。

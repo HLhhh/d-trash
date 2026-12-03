@@ -1,7 +1,8 @@
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
-import { SESSION_LOCK_BUSY_PREFIX, DEFERRED_PREFIX, type TrashRecord, type DistillResult } from './types.js'
+import { SESSION_LOCK_BUSY_PREFIX, DEFERRED_PREFIX, type TrashRecord, type DistillResult, type DistillFile } from './types.js'
 import { copy, type CopyKey } from './client-copy.js'
 import { trashStore, type TrashEntries } from './client-store.js'
+import { DistillTasks, type DistillTask } from './distill-tasks.js'
 import { WorkspaceSync, type WorkspaceProjection, type WorkspaceReader } from './workspace-sync.js'
 
 // The browser build calls this with the generated, bundled Remote contribution.
@@ -29,7 +30,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
     sessionId: SessionId
     t: Translate
     moveToTrash: (sessionId: SessionId) => Promise<void>
-    distillSession: (sessionId: SessionId) => Promise<DistillResult>
+    distillSession: (sessionId: SessionId) => void
   }
   interface MenuProps extends RowProps {
     useMenuOpenState: () => readonly [boolean, (open: boolean) => void]
@@ -43,6 +44,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
     removeFromTrash(sessionId: SessionId): Promise<RemoteResult<boolean>>
     emptyTrash(): Promise<RemoteResult<number>>
     distillSession(sessionId: SessionId): Promise<RemoteResult<DistillResult>>
+    listDistillFiles(): Promise<RemoteResult<import('./types.js').DistillFiles>>
   }
   interface PanelInjected {
     trash: TrashRemote
@@ -169,16 +171,18 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
     factory(require: (id: 'react') => ReactRuntime) {
       const React = require('react')
       const h = React.createElement
-      // File receipts survive source-row unmounts, independently of markers.
-      // Kept only for this Client lifetime; files themselves remain on disk.
-      let savedFiles: readonly (DistillResult & { sessionId: SessionId })[] = []
+      let background: DistillTasks
+      let artifacts: readonly DistillFile[] = []
+      let artifactError: string | null = null
+      let artifactRequest = 0
+      let refreshFiles: () => Promise<void>
       const savedListeners = new Set<() => void>()
 
-      function DistillReceipt({ result, t }: { result: DistillResult; t: Translate }): Element {
+      function DistillReceipt({ result, t }: { result: Pick<DistillResult, 'mode' | 'transcript'>; t: Translate }): Element {
         const stats = result.transcript
         return h('span', null, t(result.mode === 'llm' ? 'distillModeLlm' : 'distillModeSession'),
           stats ? ` · ${t('distillStats', { original: String(stats.originalMessages), retained: String(stats.retainedMessages),
-            truncated: t(stats.truncated ? 'distillYes' : 'distillNo') })}` : ` · ${t('distillStatsHost')}`)
+            truncated: t(stats.truncated ? 'distillYes' : 'distillNo') })} · ${t('distillStatsDetail', { text: String(stats.textMessages), omitted: String(stats.omittedOldest), truncatedMessages: String(stats.truncatedMessages), chars: String(stats.inputChars) })}` : ` · ${t('distillStatsHost')}`)
       }
 
       function TrashIcon({ size = 14 }: { size?: number } = {}): Element {
@@ -319,7 +323,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
 
       function TrashPanel(props: PanelProps): Element {
         const { t, trash } = props
-        const [artifacts, setArtifacts] = React.useState(savedFiles)
+        const [files, setArtifacts] = React.useState(artifacts)
         const [storedEntries, setEntries] = React.useState<TrashEntries | null>(trashStore.getSnapshot())
         const archivedSessionIds = props.useWorkspaces(state => state.archivedSessionIds)
         const archived = new Set(archivedSessionIds)
@@ -327,6 +331,8 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
         // is a projection only; Host listTrash owns durable marker cleanup.
         const entries = storedEntries?.filter(([id, record]) => record.purgePending || archived.has(id)) ?? null
         const [pending, setPending] = React.useState(true)
+        const [tasks, setTasks] = React.useState<readonly DistillTask[]>(background.snapshot())
+        const [artifactFailure, setArtifactFailure] = React.useState<string | null>(artifactError)
         const [confirmation, setConfirmation] = React.useState<Confirmation>(null)
         const [failure, setFailure] = React.useState<{ key: FailureKey; reason: string } | null>(null)
         const mounted = React.useRef(false)
@@ -365,7 +371,11 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
         React.useEffect(() => {
           mounted.current = true
           const token = ++request.current
-          const savedChanged = (): void => setArtifacts(savedFiles)
+          const savedChanged = (): void => { setArtifacts(artifacts); setArtifactFailure(artifactError) }
+          const taskChanged = (): void => setTasks(background.snapshot())
+          const unsubscribeTasks = background.subscribe(taskChanged)
+          taskChanged()
+          void refreshFiles()
           savedListeners.add(savedChanged)
           savedChanged()
           const unsubscribe = trashStore.subscribe(() => setEntries(trashStore.getSnapshot()))
@@ -379,7 +389,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           }).finally(() => {
             if (mounted.current && request.current === token) setPending(false)
           })
-          return () => { unsubscribe(); savedListeners.delete(savedChanged); mounted.current = false; request.current++ }
+          return () => { unsubscribe(); unsubscribeTasks(); savedListeners.delete(savedChanged); mounted.current = false; request.current++ }
         }, [trash])
         return h('section', { className: 'trash-panel', 'aria-label': t('panelTitle'), 'aria-busy': pending },
           h('style', null, css), h('div', { className: 'trash-panel-inner' },
@@ -389,10 +399,23 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
                 h('button', { type: 'button', className: 'trash-danger', disabled: pending || !entries?.length,
                   onClick: () => setConfirmation({ kind: 'empty' }) }, t('emptyTrash')))),
             h('p', { className: 'trash-panel-note' }, t('physicalDeletion')),
-            artifacts.length > 0 && h('div', { className: 'trash-saved' },
-              h('p', { role: 'status' }, t('distillSaved')),
-              ...artifacts.map(artifact => h('label', { key: artifact.path }, artifact.sessionId,
-                h('p', null, h(DistillReceipt, { result: artifact, t })),
+            h('div', { className: 'trash-distill-tasks', 'aria-label': t('distillTasks') },
+              ...tasks.filter(task => task.state !== 'completed').map(task => h('div', { key: task.sessionId, className: 'trash-panel-confirm' },
+                h('code', null, task.sessionId),
+                task.state !== 'failed' ? h('p', { role: 'status' }, t(task.state === 'distilling' ? 'distillRunning' : 'moving'))
+                  : h('div', null, h('p', { role: 'alert', className: 'trash-error' },
+                    t(task.result || task.direct ? 'moveFailed' : 'distillFailed', { reason: task.error ?? '' })),
+                    h('button', { type: 'button', onClick: () => background.start(task.sessionId) }, t('distillRetry')),
+                    h('button', { type: 'button', onClick: () => background.start(task.sessionId, true) }, t('distillTrashAnyway'))),
+                task.result && h('input', { readOnly: true, value: task.result.path, title: task.result.path,
+                  'aria-label': t('distillFileHint'), onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })))),
+            h('div', { className: 'trash-saved' },
+              h('h2', null, t('distillSaved')),
+              h('button', { type: 'button', onClick: () => { void refreshFiles() } }, t('distillRefresh')),
+              artifactFailure && h('p', { role: 'alert', className: 'trash-error' }, t('distillFilesFailed', { reason: artifactFailure })),
+              files.length === 0 && h('p', null, t('distillFilesEmpty')),
+              ...files.map(artifact => h('label', { key: artifact.path }, artifact.name,
+                h('p', null, artifact.generatedAt, ' · ', h(DistillReceipt, { result: artifact, t })),
                 h('input', { readOnly: true, value: artifact.path, title: artifact.path,
                   'aria-label': `${t('distillFileHint')}: ${artifact.sessionId}`,
                   onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })))),
@@ -433,8 +456,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
       function useMove({ sessionId, moveToTrash, distillSession, t }: RowProps) {
         const [pending, setPending] = React.useState(false)
         const [error, setError] = React.useState<string | null>(null)
-        const [phase, setPhase] = React.useState<'closed' | 'choose' | 'distilling' | 'failed' | 'moving'>('closed')
-        const [result, setResult] = React.useState<DistillResult | null>(null)
+        const [phase, setPhase] = React.useState<'closed' | 'choose' | 'moving'>('closed')
         const busy = React.useRef(false)
         const mounted = React.useRef(true)
         const done = React.useRef<(() => void) | undefined>(undefined)
@@ -453,25 +475,22 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
         }
         const run = (after?: () => void): void => {
           if (busy.current) return
+          if (background.running(sessionId)) { setError(t('distillAlreadyRunning')); return }
           trigger.current = window.document?.activeElement as HTMLElement | null
-          done.current = after; setError(null); setResult(null); setPhase('choose')
+          done.current = after; setError(null); setPhase('choose')
         }
         const execute = async (distill: boolean): Promise<void> => {
           if (busy.current) return
+          if (background.running(sessionId)) { setError(t('distillAlreadyRunning')); setPhase('closed'); return }
           busy.current = true; setPending(true); setError(null)
           if (distill) {
-            setResult(null); setPhase('distilling')
             try {
-              const value = await distillSession(sessionId)
-              if (mounted.current) setResult(value)
-            } catch (reason) {
-              if (mounted.current) { setError(errorMessage(reason)); setPhase('failed'); setPending(false) }
-              busy.current = false
-              return // Explicit user choice is required before any trash write.
-            }
+              distillSession(sessionId)
+              setPhase('closed'); done.current?.(); trigger.current?.focus()
+            } catch (reason) { setError(errorMessage(reason)); setPhase('closed') }
+            busy.current = false; setPending(false)
+            return
           }
-          // An unmounted/cancelled chooser must never initiate a later trash.
-          if (!mounted.current) { busy.current = false; return }
           setPhase('moving')
           try {
             await moveToTrash(sessionId)
@@ -503,13 +522,11 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           } },
           h('h2', null, t('moveToTrash')),
           h('p', null, t('distillConfirm')),
-          pending && h('p', { role: 'status' }, t(phase === 'distilling' ? 'distillRunning' : 'moving')),
-          error && h('p', { role: 'alert', className: 'trash-error' }, t(phase === 'failed' ? 'distillFailed' : 'moveFailed', { reason: error })),
-          result && h('label', null, h(DistillReceipt, { result, t }), h('p', null, t('distillFileHint')), h('input', { readOnly: true, value: result.path,
-            'aria-label': t('distillFileHint'), onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })),
+          pending && h('p', { role: 'status' }, t('moving')),
+          error && h('p', { role: 'alert', className: 'trash-error' }, t('moveFailed', { reason: error })),
           h('div', { className: 'trash-panel-actions' },
             h('button', { type: 'button', disabled: pending, onClick: () => { void execute(true) } }, t('distillAndTrash')),
-            h('button', { type: 'button', disabled: pending, onClick: () => { void execute(false) } }, t(phase === 'failed' ? 'distillTrashAnyway' : 'trashDirect')),
+            h('button', { type: 'button', disabled: pending, onClick: () => { void execute(false) } }, t('trashDirect')),
             h('button', { type: 'button', disabled: pending, onClick: cancel }, t('cancel')))))
         return { pending, error: phase === 'closed' ? error : null, run, confirmation }
       }
@@ -629,6 +646,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           // global boundary. A component's own busy flag cannot order peers.
           const trash: TrashRemote = {
             distillSession: id => host.distillSession(id),
+            listDistillFiles: () => host.listDistillFiles(),
             trashSession: id => write(id, () => host.trashSession(id),
               () => trashStore.upsert(id, { trashedAt: Date.now() })),
             restoreSession: id => write(id, () => host.restoreSession(id), () => {
@@ -648,11 +666,21 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
           const moveToTrash = async (sessionId: SessionId): Promise<void> => {
             unwrap(await trash.trashSession(sessionId))
           }
-          const distillSession = async (id: SessionId): Promise<DistillResult> => {
-            const result = unwrap(await trash.distillSession(id))
-            savedFiles = [...savedFiles, { ...result, sessionId: id }]
-            for (const notify of savedListeners) notify()
-            return result
+          let active = true
+          refreshFiles = async () => {
+            const token = ++artifactRequest
+            try {
+              const result = unwrap(await trash.listDistillFiles())
+              if (!active || token !== artifactRequest) return
+              artifacts = result.files; artifactError = result.warnings.length ? result.warnings.join('; ') : null
+            } catch (error) { if (active && token === artifactRequest) artifactError = errorMessage(error) }
+            if (active && token === artifactRequest) for (const notify of savedListeners) notify()
+          }
+          background = new DistillTasks(async id => unwrap(await trash.distillSession(id as SessionId)),
+            id => moveToTrash(id as SessionId), () => { void refreshFiles() })
+          ctx.effect(() => () => { active = false; artifactRequest++; background.dispose() }, 'trash: Background distillation')
+          const distillSession = (id: SessionId): void => {
+            if (!background.start(id)) throw new Error(ctx.locale.bind(namespace)('distillAlreadyRunning'))
           }
           ctx.slots.inject('sidebar.workspaces.session.menu.item', () => ctx.slots.register({
             name: 'sidebar.workspaces.session.menu.item', id: 'trash-menu', order: 350,

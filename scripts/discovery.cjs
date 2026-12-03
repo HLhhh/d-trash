@@ -149,7 +149,7 @@ async function main() {
   assert.equal(fresh.registrations.length, 1)
   const contribution = fresh.registrations[0]
   assert.equal(contribution.package, manifest.name)
-  assert.equal(contribution.invocations.length, 6)
+  assert.equal(contribution.invocations.length, 7)
   emit('resolveArtifact', { artifact: path.join(root, 'dist/typert.host.js'),
     registrations: fresh.registrations.length, services: contribution.model.services.map(s => s.key),
     invocations: contribution.invocations.length })
@@ -239,7 +239,8 @@ async function main() {
       wire = { route, endpoint, payload }
       if (endpoint === 'trash/trashSession') hostArchived.add(payload.args.sessionId)
       if (endpoint === 'trash/restoreSession') hostArchived.delete(payload.args.sessionId)
-      const value = endpoint === 'trash/distillSession' ? { path: '/synthetic/distill.md', summary: 'Summary', mode: 'compaction' }
+      const value = endpoint === 'trash/distillSession' ? { path: '/synthetic/distill.md', summary: 'Summary', mode: 'session', transcript: null }
+        : endpoint === 'trash/listDistillFiles' ? { files: [], warnings: [] }
         : endpoint === 'trash/listTrash' ? []
         : endpoint === 'trash/removeFromTrash' ? true : endpoint === 'trash/emptyTrash' ? 2 : undefined
       return { ok: true, value }
@@ -310,7 +311,8 @@ async function main() {
   const panelRemote = slots.get('trash-main').inject().trash
   const panelWire = []
   for (const [method, args, expected] of [
-    ['distillSession', ['source-only'], { path: '/synthetic/distill.md', summary: 'Summary', mode: 'compaction' }],
+    ['distillSession', ['source-only'], { path: '/synthetic/distill.md', summary: 'Summary', mode: 'session', transcript: null }],
+    ['listDistillFiles', [], { files: [], warnings: [] }],
     ['listTrash', [], []], ['restoreSession', ['restore-session'], undefined],
     ['removeFromTrash', ['remove-session'], true], ['emptyTrash', [], 2],
   ]) {
@@ -337,6 +339,7 @@ async function main() {
   await import('./deferred-regressions.mjs')
   await import('./reappear-regressions.mjs')
   await import('./distill-regressions.mjs')
+await import('./distill-tasks-regressions.mjs')
   await import('./audit-regressions.mjs')
   await import('./review3fix-regressions.mjs')
   assert.deepEqual(hashes(), before, 'Protected documents and real profile files must remain unchanged')

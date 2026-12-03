@@ -46,12 +46,19 @@
     "distillRunning": "Distilling and saving Markdown…",
     "distillFailed": "Distillation failed. The session was not moved to trash. An already sent distillation turn may remain or continue; the plugin does not cancel the conversation. Retry or choose to move directly: {reason}",
     "distillFileHint": "Saved Markdown path",
-    "distillSaved": "Saved Markdown files",
+    "distillSaved": "Distillation artifacts",
     "distillModeLlm": "Source: plugin LLM summary (filtered transcript)",
     "distillModeSession": "Source: question and answer in this session (one added turn)",
     "distillStats": "Messages: {original} original / {retained} retained · Truncated: {truncated}",
     "distillStatsHost": "Uses the session context; no transcript statistics",
     "distillYes": "yes",
-    "distillNo": "no"
+    "distillNo": "no",
+    "distillTasks": "Background distillation",
+    "distillRetry": "Retry",
+    "distillAlreadyRunning": "Already distilling this session. See progress in the Trash panel.",
+    "distillRefresh": "Refresh artifacts",
+    "distillFilesFailed": "Could not load all distillation artifacts: {reason}",
+    "distillFilesEmpty": "No saved distillation artifacts found.",
+    "distillStatsDetail": "Text messages: {text} · Oldest omitted: {omitted} · Truncated messages: {truncatedMessages} · Input characters: {chars}"
   }
 }

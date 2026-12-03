@@ -4,7 +4,7 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import Schema from '@deepseek-ai/schemastery';
 import { type DistillReader, type DistillLlm, type ResolveAgent, type ArtifactWriter } from './distill.js';
 import type { TranscriptReader } from './distill-transcript.js';
-import type { DistillResult } from './types.js';
+import type { DistillFiles, DistillResult } from './types.js';
 import { type TrashRecord } from './types.js';
 export type { TrashRecord } from './types.js';
 declare module '@deepseek-ai/cordis' {
@@ -28,6 +28,8 @@ export interface DistillDependencies {
 export default class TrashService extends TypertRemoteService {
     static Config: Schema<Config>;
     static inject: string[];
+    private readonly distillFiles;
+    private readonly distilling;
     private readonly distiller;
     private readonly purger;
     private readonly operationLog;
@@ -35,6 +37,7 @@ export default class TrashService extends TypertRemoteService {
     private domainPromise?;
     private persistenceHome?;
     private readonly sessions;
+    private readonly writes;
     private boundary;
     private stopped;
     private startupTimer?;
@@ -58,6 +61,8 @@ export default class TrashService extends TypertRemoteService {
     /** Each item commits independently; failures retain markers and name their stages. */
     emptyTrash(): Promise<number>;
     distillSession(sessionId: SessionId): Promise<DistillResult>;
+    private warnDistillCatalog;
+    listDistillFiles(): Promise<DistillFiles>;
     private report;
     private operation;
     /** Use already-open receipts after rename, otherwise obtain an actual stat.
@@ -79,7 +84,7 @@ export default class TrashService extends TypertRemoteService {
     private domain;
     /** Register synchronously so later calls cannot overtake an awaiting job. */
     private forSession;
-    /** Fence earlier sessions and force every later session to wait for us. */
+    /** Fence earlier writes; generation waits remain outside the mutation boundary. */
     private exclusive;
     private compensate;
     private workspaceRegistry;
