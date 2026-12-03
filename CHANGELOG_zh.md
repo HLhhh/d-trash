@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 提炼在配置/默认产物目录不可用时，回退到 stat 反推 DSH home 旁的安全目录，产物列表重载后也能发现。忙碌/并发失败明确指引等待空闲后重试，仅当前 turn 的其它输入污染回答。新增 A/B 回归及 macOS `npm run test:real`，通过隔离的安装版 Electron profile、真实 Connection/Gateway/Typert/ClientModules 验证失败重试、Markdown 持久发现和原生 rename 到临时废纸篓。不写真实 profile/会话/废纸篓；真模型模式需显式开启，GUI/live Agent/Windows 验收仍单独保留。
+
 ### Changed
 
 - 提炼现在立即关闭确认框并在后台继续，面板按会话显示进度、可读失败、重试/直接收进入口，重复点击不会再发送一轮。审计保留具体阶段与 cause 原因并规范化夹带正文；回收站扫描已校验目录中的真实 Markdown，重载后仍显示可复制路径、时间、来源模式与统计。合成回归覆盖各类 turn 失败且不泄漏正文、并行 UI 操作和持久目录发现；真实模型/GUI 与 Windows 原生验收仍待完成。

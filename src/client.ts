@@ -130,6 +130,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
   .trash-panel button:hover { background:var(--dsw-alias-interactive-bg-hover); }
   .trash-panel button:focus-visible { outline:2px solid var(--dsw-alias-border-l2); outline-offset:2px; }
   .trash-panel button:disabled { opacity:.5; cursor:default; }
+  .trash-panel .trash-retry { font-weight:600; border-width:2px; }
   .trash-panel .trash-danger { color:var(--dsw-alias-state-error-primary); }
   .trash-panel-list { list-style:none; padding:0; margin:16px 0; }
   .trash-panel-row { border-bottom:1px solid var(--dsw-alias-border-l2); padding:16px 0; }
@@ -405,7 +406,8 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
                 task.state !== 'failed' ? h('p', { role: 'status' }, t(task.state === 'distilling' ? 'distillRunning' : 'moving'))
                   : h('div', null, h('p', { role: 'alert', className: 'trash-error' },
                     t(task.result || task.direct ? 'moveFailed' : 'distillFailed', { reason: task.error ?? '' })),
-                    h('button', { type: 'button', onClick: () => background.start(task.sessionId) }, t('distillRetry')),
+                    h('p', { className: 'trash-panel-note' }, t('distillRetryHint')),
+                    h('button', { type: 'button', className: 'trash-retry', onClick: () => background.start(task.sessionId) }, t('distillRetry')),
                     h('button', { type: 'button', onClick: () => background.start(task.sessionId, true) }, t('distillTrashAnyway'))),
                 task.result && h('input', { readOnly: true, value: task.result.path, title: task.result.path,
                   'aria-label': t('distillFileHint'), onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })))),

@@ -381,7 +381,7 @@ Windows（当前版本的预期是安全拒绝；尚未执行）：
 
 无 runtime Inspect 工具，按 dsh-doc 只读核对安装版 DSH **0.2.2-rc.5 / Electron 44.7.0 / Node 24.21.0** ASAR 源码。`dsh-api-session-controller/src/index.ts` 的 resolveAgent 返回 `{agent}|{error}`；`dsh-agent/src/runtime-types.ts` 的 send 为 `(UserMessage,InboxTarget,wakeup):void`，status 为 idle|running，inbox 为 nextTurn/nextStep；`dsh-session/src/types.ts` 的 assistant/message 有 turn/step/message/interrupted，turn/end 有 turn/reason。`whenIdle()` 不标识一轮完成，故不用它取结果，也不新增 deprecated snapshotEvents 同步读取。
 
-`src/distill-turn.ts` 在空闲且无待处理输入时，以同步区间记录 session.seq、注册 agent.ctx session/event，再发送带随机 request UUID 的 user message（next-turn,true）。观察 boundary 后的 turn/start，以我们 user/message.id 绑定该轮；只取这个消息之后同 turn 的 assistant/message text block，等待同 turn/end completed。其它会话、旧序号/turn、后续 turn 的 assistant 均不参与。出现其它 user/message 视为并发污染而失败，宁可要求空闲重试。仅推理、空文本、工具块/事件、中断、非 completed、明确 NO_REUSABLE_CONTENT/中英文无可复用声明均失败；无产物、不收进。成功 Markdown 记录 request UUID，便于区分重复提炼。
+`src/distill-turn.ts` 在空闲且无待处理输入时，以同步区间记录 session.seq、注册 agent.ctx session/event，再发送带随机 request UUID 的 user message（next-turn,true）。观察 boundary 后的 turn/start，以我们 user/message.id 绑定该轮；只取这个消息之后同 turn 的 assistant/message text block，等待同 turn/end completed。其它会话、旧序号/turn、后续 turn 的 assistant 均不参与。仅非本请求且属于当前 turn 的 user/message 视为并发污染；安装版事件不含 turn 字段时用 turn/start..end 区间识别，详见下方修订。仅推理、空文本、工具块/事件、中断、非 completed、明确 NO_REUSABLE_CONTENT/中英文无可复用声明均失败；无产物、不收进。成功 Markdown 记录 request UUID，便于区分重复提炼。
 
 主路径 mode=session，transcript=null：模型使用该会话当前完整上下文（仍受宿主自身窗口/历史压缩影响），不重建转录、不自造统计。固定指令要求简述任务、可复用结论及对话依据、坑与未决问题，禁止工具/编造；不改变源模型/策略或接管工具执行器。模型仍可能违背提示调用工具；这时拒绝产物，不能声称工具不会执行。
 
@@ -395,7 +395,7 @@ fallback 经只读 handle detached Session.deriveMessages，使用 `ctx.get('llm
 
 ### 文件、取消与状态
 
-默认 `<源cwd>/d-trash-distill/<UTC-date>-<shortid>-distill.md`，distillDir 可配绝对目录；缺 cwd 则必配。重名 UUID，wx 排他，目录0700/文件0600（Windows 不承诺等价ACL）。发送/LLM 前检查最近现存父目录 canonical/目录类型/protectedHome 外，返回后任何 mkdir 前重验，创建后验最终目录。不是防任意并发父目录替换的原子事务。部分文件失败仅尽力清理本次文件，不猜删目录；崩溃/清理失败可留残缺但不返回成功。
+默认 `<源cwd>/d-trash-distill/<UTC-date>-<shortid>-distill.md`，distillDir 可配绝对目录；缺 cwd 或默认路径不可用时按下方 2026-12-03 修订回退。重名 UUID，wx 排他，目录0700/文件0600（Windows 不承诺等价ACL）。发送/LLM 前检查最近现存父目录 canonical/目录类型/protectedHome 外，返回后任何 mkdir 前重验，创建后验最终目录。不是防任意并发父目录替换的原子事务。部分文件失败仅尽力清理本次文件，不猜删目录；崩溃/清理失败可留残缺但不返回成功。
 
 同 session 沿用 forSession 顺序并增加即时去重，不同 session 并行。长时间生成不计入全局写屏障的等待集合；listTrash 可对账、其它会话可写。正常 mutation 仍计入全局屏障；生成中同 session 的写入/清理即时拒绝，卸载额外等待全部已接纳任务，再关闭 domain。拒绝待清理项。五分钟超时或 Host 卸载 abort 等待并移除监听；不 cancel/销毁共享 agent、不清其 inbox。迟到回答可能仍追加到源会话，但绝不写文件/收进。已发送问答及宿主正常生命周期不回滚，失败用户可另选直接收进。每次显式重试新 UUID，仍活跃或有待处理输入时拒绝。resolver 无 signal，停止等待后仍可能完成宿主加载；文件/审计 I/O 无硬超时。除追加问答外不改 marker/归档/工作区归属。
 
@@ -428,3 +428,39 @@ listDistillFiles 新增第七个 Remote：扫描配置绝对目录、可经 stat
 目录登记是定位提示，不是产物存在性/完成性凭据；可缺失、重复、损坏，扫描需重验。登记更新失败不撤销已保存文件；失败目录与未知/不完整格式文件不猜测修复或删除。登记没有硬容量上限或自动压缩/清理策略。旧产物在源会话仍可列举时可由 cwd 发现；若既无可定位登记的可靠 home，又无可靠源元数据，不能猜测遗失目录。崩溃残缺文件若恰有完整元数据头，列表不保证其正文完整；不承诺断电事务或跨进程强一致。目录父级并发替换仍受既有非原子路径边界约束。
 
 本轮仅合成临时 home/模型替身/renderer 与安装版 rc.5 API 验证；不改核心/profile、不 install_bundle、不触真实会话。真实 GUI、live Agent/模型质量与 Windows 原生复验仍待完成。具体执行证据见本地 CODEX_DISTILL_UX.md。
+
+
+<a id="e2e-real"></a>
+## 提炼路径/重试修复与安装版 E2E（2026-12-03，已交付）
+
+### 路径与并发诊断
+
+旧「缺 cwd 必须配置、protected home 内默认路径直接报错」已废弃：cwd 在 `~/.dsh` 的会话需要安全的默认出口。初次选址优先有效绝对 distillDir；未配置则先校验 `<cwd>/d-trash-distill`。候选被 canonical/目录类型/protectedHome 门禁拒绝（包括配置无效或 cwd 缺失/非法）时，再校验 `<parent-of-stat-derived-home>/d-trash-distill`，全部失败才报「产物默认目录位于 DSH 持久化目录内或不可用，请配置 distillDir 到绝对目录」，cause 保留候选失败原因。home 仍只由 persistence stat/source 反推，不读 DSH_HOME。生成后的复核/创建/排他写入失败不重新发送、不另选目录；原安全复核与非原子边界不变。
+
+产物列表额外扫描 stat home 父目录下的回退目录，不依赖当前 cwd 合法或目录登记存在；每个目录仍完整重验，不能据此读 protected home 内产物。成功目录仍 best-effort 登记。无可靠 home 不猜测用户目录。
+
+旧「订阅后任意其它 user/message 都算污染」已废弃：订阅边界外或别的 turn 输入不属于这次回答。发送前读当前 status、nextTurn、nextStep；只在 idle 且 inbox 空时发送。安装版 runtime-types 明确 inbox 是实时待处理队列，本轮未发现应由插件忽略的“陈旧 pending”；不清队列或跳过门禁。已确认安装版 user/message 不带 turn，按 observed turn/start..end 判断归属；有显式 turn 的结构化测试事件按其 turn 过滤。本请求 id 再次通知不算并发，非本请求在当前 turn 才污染。失败原因、mode/阶段及审计保留；UI 显示「请等会话空闲后重试」，重试按钮加粗加边框。点击重试走完整 Host read/path/resolve/admission，不复用污染结果；新 UUID，仍 pending 时拒绝且不发送。
+
+### harness 的真实链路与隔离
+
+入口 `npm run test:real` → `scripts/e2e-real.mjs` → 安装版 Electron (`ELECTRON_RUN_AS_NODE=1`) → `e2e-real-worker.cjs`。父进程创建并最终清理唯一临时根，子进程异常或超时也清理；报告留在临时根之外的 OS 临时目录。脚本复制 desktop 的 cordis.patch.yml，临时 manifest 只选官方 base/web 与当前 checkout bundle，用安装版 loadProfileDirectory/createRuntimeResolution/readProfilePatches/composeEntries/mountRootInclude 启动白名单服务。其它桌面插件、监听器、真实 profile 的存储和凭据不启动。核心/源 profile 文件无改动，不调用 plugin_manager。
+
+持久化与 WorkspaceRegistry/StorageDomain/JSON storage、Typert registry/loader、Gateway、ClientModules、LlmRuntime 用安装版实现。真实 Session 合成日志含 source、turn/step 生命周期，经安装版 session/event live routing 写入 JSONL，flush/close 释放官方锁。只替换 resolveAgent 返回的确定性 sender 与 LLM adapter，不替换插件的 reader/门禁/写文件逻辑。sender 的 busy/concurrent/empty 注入可重复；路径拒绝用临时回退目标处的普通文件阻挡。ClientModules 选取打包 client.js，经 __ModuleLoader__ 注册、真实 Cordis Client 插件挂载，hooks renderer 点击真实 slot 按钮并验证一键重试。
+
+RPC 不伪造返回、不替换 connection.rpc：安装版 installConnection 生成 request envelope/rpcId 并校验 response，物理 Fetch carrier 将 Request 交给安装版 HostConnectionService.createSharedFetchHandler，走实际 interceptor → Gateway → strict Typert → Host。它没有打开 TCP/WebSocket，因此不覆盖网络断连/认证握手；owner Peer 是合成环境内的安装版 Peer。模块由真实 ClientModules 定位，未测试 HTTP bundle 传输或浏览器布局。
+
+Node fs guard 在加载安装包前拒绝临时根外的写入（含沿 symlink 的路径）；真实 profile 顶层 manifest/patch/lock 文件前后 SHA-256 比较，外部写尝试必须为零。native move 的额外断言要求 source 为合成 sessions 且 userHome 精确为临时根，随后执行生产 NativeSystemTrash 的真实 macOS renameatx_np/renamex_np 和官方 flock，目标只能是临时 `.Trash`，从不使用真实 `~/.Trash`。这不是通用恶意原生代码沙箱；仅启动固定白名单服务。
+
+### 断言、结果与用户验收
+
+默认九项 PASS：临时 profile/Host 就绪；Client 直接收进且无提炼发送；受保护 cwd 提炼存盘后才自动收进；并发、路径拒绝、空摘要分别失败不收进且无该 session 产物，显式重试成功（并发/空摘要另验证仍 pending 时拒绝且不增发送数）；原生移动保持整个目录 dev/ino、文件清单与 SHA-256；完整 Host/Client 重载后四份产物和 marker/归档保留，去掉目录登记也能发现；源 profile 不变、临时目录清理。检查 workspace 归属、Markdown ID/title/time/mode/source/provider/model/transcript/request ID、审计失败原因、保存→收进顺序和移动阶段 gate→locked→recheck→intent→moved-to-trash→unlocked→detach→unarchive→marker→removed→projection→complete。缺 Electron/profile、非 macOS、超时、任何断言失败都非零退出，不记 SKIP 为通过。
+
+本轮 build、npm test、安装版 rc.5 test:discovery、test:real、pack dry-run 与分发清单断言均通过；执行明细及 JSON 路径见本地 CODEX_E2E.md。仍只验证安装版 rc.5，不扩大 rc.2/rc.5 的声明边界。
+
+用户验收只需：
+
+1. 查看 JSON 的 passed/cleaned 与逐项 PASS，确认无需安装或真实会话清理。
+2. 在已获授权的无价值测试会话确认忙碌/并发失败提示易懂、重试按钮醒目，空闲后一键重试可用。
+3. 确认产物完整路径可选中复制、重载后仍能看见文件。真实模型内容质量只在另行选择 --real-model 后评估。
+
+`--real-model` 必须显式提供 DSH_E2E_MODEL_URL/MODEL/MODEL_API_KEY，缺值明确失败；通过安装版 LlmRuntime 与自定义 adapter 调用兼容 chat/completions 的端点，只发送合成数据，不读取真实 profile 凭据。默认未调用模型，本轮未执行此可选模式。真实 live Agent loop、真实 GUI 视觉、系统废纸篓展示/Put Back、网络载体与 Windows 原生验收仍未完成；这套自动化不冒充它们。

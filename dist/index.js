@@ -131,11 +131,13 @@ let TrashService = (() => {
             this.distillFiles = new DistillFilesCatalog(() => this.logHome(), config.distillDir, async () => {
                 const directories = [];
                 for (const snapshot of await persistence().list()) {
-                    if (!snapshot.header.cwd || !isAbsolute(snapshot.header.cwd))
-                        continue;
                     try {
-                        directories.push({ directory: join(snapshot.header.cwd, 'd-trash-distill'),
-                            protectedHome: await this.purger.home(snapshot.header.id) });
+                        const protectedHome = await this.purger.home(snapshot.header.id);
+                        directories.push({ directory: join(dirname(protectedHome), 'd-trash-distill'), protectedHome });
+                        if (snapshot.header.cwd && isAbsolute(snapshot.header.cwd))
+                            directories.push({
+                                directory: join(snapshot.header.cwd, 'd-trash-distill'), protectedHome
+                            });
                     }
                     catch { /* an unvalidated session cannot authorize a directory scan */ }
                 }

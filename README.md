@@ -72,7 +72,7 @@ Default output is **`<source session cwd>/d-trash-distill/<date>-<shortid>-disti
 
 | Host config | Default | Meaning |
 | --- | --- | --- |
-| `distillDir` | `""` | Empty uses the source cwd plus `d-trash-distill`; otherwise an absolute directory. Required without a cwd. Symlink/noncanonical paths and output under DSH’s persistence home are refused. |
+| `distillDir` | `""` | Prefer a valid absolute configured directory; otherwise use `<cwd>/d-trash-distill` when unconfigured. If that choice is unsafe or cwd is missing/invalid, fall back to `<parent-of-stat-derived-home>/d-trash-distill`. Every candidate must be canonical and outside the persistence home; if none works, the error asks you to configure distillDir. The artifact list discovers the fallback after reload too. |
 
 Parents are checked before generation, again before directory creation, and afterward. Exclusive file creation protects prior results; failed partial files are cleaned up best effort. Rejected directories are never guessed at or deleted. These checks are not an atomic filesystem transaction against arbitrary concurrent renames. Five-minute timeout or Host unload stops waiting and discards late results; the plugin does not cancel or destroy the shared agent. **An already sent question and answer can remain or continue even after failure.** A retry uses a new request ID and refuses while the session is still active. Task progress survives row/panel unmounts within the Client lifetime. Full Client reload does not resume task orchestration: a saved file remains discoverable, but an interrupted Client cannot later auto-move the session. Directory catalog updates are best effort; without a reliable stat-derived home after Host restart, catalog/configured-directory discovery reports a warning rather than guessing a home. No artifacts are deleted by emptying Trash. Audit failures record specific phase and error/cause messages, normalize labelled/structured body echoes, and never serialize arbitrary response fields or stack traces. Review generated content before reuse.
 
@@ -135,6 +135,22 @@ The fixed constants are `MAX_BYTES = 4 * 1024 * 1024` and `KEEP = 3`; no environ
 This is not cross-process strong consistency: another instance holding an old handle may continue writing complete lines into the rotated file, making `.1` larger. A short-lived `trash.log.rotate` directory coordinates cooperating rotators; a busy or crash-left guard causes bounded waiting and logger fallback, without automatic takeover. See [DETAIL.md](./docs/DETAIL.md) for recovery and concurrency boundaries. Archive globs may report missing files before the first rotations.
 
 Log failures fall back to the Host logger and do not change the operation's result. This file is diagnostic evidence, not the deletion receipt store.
+
+## Automated installed-runtime E2E
+
+On macOS with DSH installed:
+
+```sh
+npm run build
+npm test
+npm run test:real -- --report /tmp/d-trash-e2e-result.json
+```
+
+`test:real` launches the installed Electron in Node mode with a temporary desktop profile, copies the desktop patch, links this checkout, and boots only the required services against synthetic JSONL sessions and storage. Installed Connection client/Host RPC, Gateway, Typert and ClientModules stay real; a local Fetch carrier and hook renderer drive the bundled Client. The deterministic sender/LLM adapter covers direct move, save-before-auto-trash, concurrent/path/empty failures with one-click retry, native macOS rename into a **temporary** `.Trash`, and full Host/Client reload. JSON and PASS/FAIL output include state, metadata and audit assertions; any failure or missing prerequisite exits nonzero. Temporary data is removed even if the child fails. No install_bundle, real-profile/session writes or real `~/.Trash` access.
+
+Defaults locate `/Applications/DeepSeek Harness.app` and `~/.dsh/profiles/desktop`. Override `DSH_NODE_EXECUTABLE`, `DSH_INSTALL_DIR` (the installed `app.asar/dsh` directory) and `DSH_PROFILE_DIR` for another installation; the profile is read only. Reports must be under a temporary directory; without `--report`, the report is `d-trash-e2e-result.json` under the OS temporary directory.
+
+For an optional real-model run, supply `DSH_E2E_MODEL_URL` (a chat/completions endpoint), `DSH_E2E_MODEL`, and `DSH_E2E_MODEL_API_KEY` in your environment, then run `npm run test:real -- --real-model`. Only synthetic prompts go through the installed LlmRuntime and an adapter making the model request; real profile credentials are never loaded. This can incur model charges and is not part of the default run. The synthetic sender remains in use; neither mode proves live Agent driving or desktop GUI appearance. See [technical coverage and acceptance](./docs/DETAIL.md#e2e-real).
 
 ## License
 

@@ -34,6 +34,8 @@ export declare function abortable<T>(job: Promise<T>, signal: AbortSignal): Prom
  * A rejected path is only reported; never guess which directories to remove.
  */
 export declare function validateOutputParent(directory: string, protectedHome?: string, requireExisting?: boolean): Promise<void>;
+/** Initial selection only; every candidate keeps the same canonical/home gates. */
+export declare function selectDistillDirectory(source: DistillSource, configured?: string): Promise<string>;
 /** In-session question + artifact lifecycle. No marker/Workspace write APIs. */
 export declare class SessionDistiller {
     private readonly read;

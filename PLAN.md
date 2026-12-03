@@ -664,3 +664,26 @@ build、npm test、清除 DSH_PROFILE_DIR 的安装版 rc.5 test:discovery、npm
 ### 明确不做什么
 
 不改 DSH 核心/profile、不 install_bundle、不操作真实会话或真实系统回收站、不发布/推送；包名 d-trash、内部 trash、原 domain version 1、版本 0.3.2 不变。不增加跨进程强一致、硬容量上限、断电事务、自动 guard/残缺文件清理承诺。任务编排仅本次 Client 生命周期有效，完整 Client 重载不恢复自动收进；目录登记定位依赖可靠 stat home 或源元数据，均丢失时不猜路径。真实模型/live Agent、GUI、Windows 原生验收仍未完成，不扩大 rc.2/rc.5 与平台边界。
+
+
+## 第 5 期提炼 A/B 与安装版端到端 harness — 已交付（2026-12-03）
+
+### 目标与范围
+
+修复 protected home 内 cwd 导致默认产物路径拒绝，以及并发失败缺少清晰重试指引；新增安装版 Electron 临时 profile 自动验收机制。保留不信任污染轮次、成功写 md 后才收进与完整门禁。包名 d-trash、内部 trash、domain version 1、版本 0.3.2 不变。
+
+### 做法
+
+1. 初次选址：优先有效绝对 distillDir，未配则先用 cwd/d-trash-distill；配置候选不安全或 cwd 缺失/非法/默认目录受保护时，回退 stat 反推 home 的父目录下 d-trash-distill；仍不安全才明确提示「请配置 distillDir」。每个候选完整 canonical/目录类型/protectedHome 校验；生成后复核失败不重新选址或发送。旧「缺 cwd 必须配置、默认路径受保护立即失败」已废弃，因为没有给这类正常会话提供安全出口。产物扫描新增该回退目录，重载/登记缺失仍可发现。
+2. 只对非本请求且属于当前 turn 的 user/message 判并发；user/message 无 turn 时用 turn/start..end 区间，本请求重复通知不判污染。旧「所有其它 user/message 都污染」已废弃，因为范围超出本轮。保留实时 inbox 非空即拒绝；没有证据允许插件清陈旧 pending。UI 显示等会话空闲后重试并突出按钮；失败后显式重试重新 read/path/resolve/admission、新 UUID，仍忙/有 pending 不发送、不兜底。
+3. scripts/e2e-real.mjs/npm run test:real 启动安装版 Electron Node 模式，用临时 desktop profile 复制补丁并链接本插件，合成 sessions home。安装版 boot、Storage/WorkspaceRegistry/JSONL、Typert/Gateway、Connection Client/Host RPC、ClientModules/打包 Client、Session/Cordis/LlmRuntime 真实执行；仅物理 Fetch carrier、hooks renderer、sender/adapter 为测试替身，不 mock RPC 返回。只启动白名单服务，不启动其它桌面插件。
+4. 覆盖直接收进、存 md 后自动收进、并发/路径/空摘要失败不收进/无产物与一键重试、macOS 原生同卷整体 rename 到临时 .Trash、完整 Host/Client 重载与去登记目录发现。断言 marker/归档/归属、Markdown 字段和请求 UUID、审计失败原因/阶段及保存先于收进、源/目标目录 dev/ino/文件哈希。fs guard、native 目标断言、源 profile 文件 hash 和父子进程清理共同限制只写临时根。输出 JSON、可读 PASS/FAIL 与用户验收清单，失败/缺前置条件非零退出。
+5. --real-model 可选，仅显式环境提供的 chat/completions 端点/模型/密钥，经安装版 LlmRuntime adapter 发送合成提示；默认不调真模型、不读取真实凭据。真实 sender 仍为合成实现，不声称 live Agent loop 验收。
+
+### 验收标准与结果
+
+新增 A/B 回归覆盖 protected/missing/relative cwd、配置优先/无效回退、回退被拒的 distillDir 指引、去登记仍发现文件、并发失败→仍 pending 拒绝→idle 新 UUID 成功、同请求重复/其它 turn/turn 外消息不误判。npm test 共 92 组提炼回归通过；安装版 E2E 九项 PASS。build、test、清除 DSH_PROFILE_DIR 的安装版 rc.5 test:discovery、test:real、npm pack --dry-run --json --cache /tmp/d-trash-e2e-npm-cache 及分发资源断言通过，dist 已重建。双语 README/CHANGELOG、DETAIL 与本地 CODEX_E2E.md 同步。
+
+### 明确不做什么
+
+不改 DSH 核心/真实 profile、不 install_bundle、不触真实会话或真实 ~/.Trash、不发布/推送；所有会话与移动均合成临时数据。默认不用真实模型；本轮 --real-model 未执行。Electron Node 模式 + renderer 不代表真实桌面窗口/视觉验收，Fetch carrier 不覆盖 TCP/WebSocket/认证/网络恢复，临时废纸篓不证明系统展示/Put Back。Windows 原生、live Agent loop 与模型质量仍独立待验，不扩大平台/版本声明，不削弱路径/轮次/锁门禁或承诺跨进程原子事务。

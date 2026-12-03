@@ -126,13 +126,13 @@ await test('file failure cleans only this partial artifact, preserving the added
     assert.deepEqual(await readdir(dir), ['keep.md']); assert.equal(f.agents.get('a').sent.length, 1); assert.equal(f.medium.size, 0); await f.checkReadonly()
   } finally { await f.close() }
 })
-await test('unsafe or missing output paths refuse before sending; configured directory works', async () => {
+await test('unsafe or missing defaults/configuration fall back safely; valid configuration wins', async () => {
   assert.equal(Config({}).distillDir, '')
   for (const variant of ['home', 'relative', 'missing', 'symlink', 'configured']) {
     const f = await fixture({ directory: root => variant === 'home' ? join(root, 'home', 'out') : variant === 'relative' ? 'relative' : variant === 'configured' ? join(root, 'exports') : '', reader: async (id, signal, source) => ({ ...source(id), ...(variant === 'missing' ? { cwd: undefined } : {}) }) })
     try { if (variant === 'symlink') await symlink(f.home, join(f.cwd, 'd-trash-distill'), 'dir')
       if (variant === 'configured') assert.ok((await f.trash.distillSession('a')).path.startsWith(join(f.root, 'exports')))
-      else { await assert.rejects(f.trash.distillSession('a'), /Distill \[path\]/); assert.equal(f.agents.get('a').sent.length, 0) }
+      else assert.ok((await f.trash.distillSession('a')).path.startsWith(join(f.root, 'd-trash-distill')))
     } finally { await f.close() }
   }
 })
@@ -337,7 +337,6 @@ const turnFailures = [
   ['multiline-diagnosis', 'send', /transport failed[\s\S]*connection refused/, a => { a.send = () => { throw Error('send failed', { cause: Error('transport failed\nreason: connection refused') }) } }],
   ['own-before-start', 'bind', /Cannot identify/, (a, m) => { a.emit('user/message', m) }],
   ['invalid-start', 'bind', /invalid turn\/start/, a => { a.emit('turn/start', { turn: NaN }) }],
-  ['duplicate-own', 'bind', /Cannot identify/, (a, m) => { a.emit('turn/start', { turn: 1 }); a.emit('user/message', m); a.emit('user/message', m) }],
   ['no-admission', 'completion', /request was not admitted/, a => { a.emit('turn/start', { turn: 1 }); a.emit('turn/end', { turn: 1, reason: { kind: 'completed' } }) }],
   ['wrong-id', 'completion', /Concurrent input/, (a, m) => { a.emit('turn/start', { turn: 1 }); a.emit('user/message', { ...m, id: 'other' }); a.emit('turn/end', { turn: 1, reason: { kind: 'completed' } }) }],
   ['before-request', 'completion', /before our request was admitted/, (a, m) => { a.emit('turn/start', { turn: 1 }); a.emit('assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'SUMMARY_PAYLOAD' }] } }); a.emit('user/message', m); a.emit('turn/end', { turn: 1, reason: { kind: 'completed' } }) }],
@@ -496,6 +495,51 @@ await test('Host discovers legacy disk artifacts from validated persistence head
     const files = await f.trash.listDistillFiles()
     assert.deepEqual(files.files.map(file => file.path), [result.path]); assert.deepEqual(files.warnings, [])
     assert.equal(f.agents.get('a').sent.length, 1); assert.equal(f.medium.size, 0)
+  } finally { await f.close() }
+})
+
+await test('protected cwd fallback is discoverable without registry and invalid fallback asks for distillDir', async () => {
+  for (const cwd of ['protected', 'missing', 'relative']) {
+    const f = await fixture({ discover: true, reader: async (id, signal, source) => ({ ...source(id), cwd: cwd === 'protected' ? source(id).protectedHome : cwd === 'relative' ? 'relative' : undefined }) })
+    try {
+      const result = await f.trash.distillSession('a')
+      assert.ok(result.path.startsWith(join(f.root, 'd-trash-distill')))
+      await rm(join(f.home, 'logs', 'trash-distill-directories.jsonl')); f.trash.distillFiles.directories.clear()
+      assert.ok((await f.trash.listDistillFiles()).files.some(file => file.path === result.path))
+      await f.checkReadonly()
+    } finally { await f.close() }
+  }
+  const f = await fixture({ reader: async (id, signal, source) => ({ ...source(id), cwd: source(id).protectedHome }) })
+  try {
+    await writeFile(join(f.root, 'd-trash-distill'), 'block fallback')
+    await assert.rejects(f.trash.distillSession('a'), /请配置 distillDir/)
+    assert.equal(f.agents.get('a').sent.length, 0); assert.equal(f.medium.size, 0)
+  } finally { await f.close() }
+})
+await test('concurrent failure retries through admission after idle with a fresh UUID; unrelated/own messages do not contaminate', async () => {
+  let attempts = 0
+  const f = await fixture({ answer: async (a, turn, message) => {
+    if (++attempts === 1) a.emit('user/message', { id: 'steering' })
+    else {
+      a.emit('user/message', { id: 'other-turn', turn: turn - 1 })
+      a.emit('user/message', message) // same request is not concurrent input
+    }
+    return [{ type: 'text', text: '## Verified retry' }]
+  } })
+  try {
+    const agent = f.agents.get('a'), send = agent.send
+    agent.send = (...args) => { agent.emit('user/message', { id: 'outside-any-turn' }); send(...args) }
+    await assert.rejects(f.trash.distillSession('a'), /Concurrent input/)
+    await tick(); assert.equal(f.agents.get('a').status, 'idle'); assert.equal(f.medium.size, 0)
+    f.agents.get('a').inbox.nextTurn.push({ id: 'still-pending' })
+    await assert.rejects(f.trash.distillSession('a'), /pending input/)
+    assert.equal(attempts, 1)
+    f.agents.get('a').inbox.nextTurn.length = 0
+    const result = await f.trash.distillSession('a')
+    const sent = f.agents.get('a').sent
+    assert.equal(sent.length, 2); assert.notEqual(sent[0].id, sent[1].id)
+    assert.match(await readFile(result.path, 'utf8'), new RegExp(sent[1].id))
+    await f.trash.trashSession('a'); assert.ok(f.medium.has('a')); assert.ok(f.archived.has('a'))
   } finally { await f.close() }
 })
 

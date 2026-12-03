@@ -1,6 +1,6 @@
 import { mkdir, lstat, open, realpath, unlink, type FileHandle } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DistillResult } from './types.js'
 import { compressTranscript, type TranscriptReader } from './distill-transcript.js'
@@ -93,6 +93,24 @@ export async function validateOutputParent(directory: string, protectedHome?: st
   if (protectedHome && (within(protectedHome, directory) || within(protectedHome, parent))) throw new Error('Output must be outside the DSH persistence home')
 }
 
+/** Initial selection only; every candidate keeps the same canonical/home gates. */
+export async function selectDistillDirectory(source: DistillSource, configured = ''): Promise<string> {
+  const candidates = configured ? [configured] : source.cwd && isAbsolute(source.cwd)
+    ? [join(source.cwd, 'd-trash-distill')] : []
+  if (source.protectedHome) candidates.push(join(dirname(source.protectedHome), 'd-trash-distill'))
+  const failures: unknown[] = []
+  for (const candidate of candidates) {
+    try {
+      if (!isAbsolute(candidate)) throw new Error('distillDir must be an absolute path')
+      const directory = resolve(candidate)
+      await validateOutputParent(directory, source.protectedHome)
+      return directory
+    } catch (error) { failures.push(error) }
+  }
+  throw new Error('产物默认目录位于 DSH 持久化目录内或不可用，请配置 distillDir 到绝对目录 / Output directory is protected or unavailable; configure an absolute distillDir outside the DSH persistence home',
+    { cause: new AggregateError(failures, failures.map(String).join('; ')) })
+}
+
 /** In-session question + artifact lifecycle. No marker/Workspace write APIs. */
 export class SessionDistiller {
   private readonly stop = new AbortController()
@@ -117,10 +135,7 @@ export class SessionDistiller {
       const source = await abortable(this.read(id, signal), signal)
       if (source.id !== id) throw new Error('Reader returned a different session')
       stage = 'path'
-      if (!this.directory && (!source.cwd || !isAbsolute(source.cwd))) throw new Error('Session has no absolute cwd; configure an absolute distillDir')
-      if (this.directory && !isAbsolute(this.directory)) throw new Error('distillDir must be an absolute path')
-      const directory = resolve(this.directory || join(source.cwd!, 'd-trash-distill'))
-      await validateOutputParent(directory, source.protectedHome)
+      const directory = await selectDistillDirectory(source, this.directory)
       stage = 'resolve'
       let found
       try {

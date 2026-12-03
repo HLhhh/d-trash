@@ -59,6 +59,7 @@
     "distillRefresh": "Refresh artifacts",
     "distillFilesFailed": "Could not load all distillation artifacts: {reason}",
     "distillFilesEmpty": "No saved distillation artifacts found.",
-    "distillStatsDetail": "Text messages: {text} · Oldest omitted: {omitted} · Truncated messages: {truncatedMessages} · Input characters: {chars}"
+    "distillStatsDetail": "Text messages: {text} · Oldest omitted: {omitted} · Truncated messages: {truncatedMessages} · Input characters: {chars}",
+    "distillRetryHint": "If the session is busy or concurrent input entered the turn, wait until it is idle, then retry. Retry checks admission again and sends a new distillation request."
   }
 }

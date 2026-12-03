@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Distillation now falls back to a safe directory beside the stat-derived DSH home when its configured/default output is unusable, and the artifact list finds it after reload. Busy/concurrent failures explain when to retry; only foreign input in the current turn contaminates the answer. A/B regressions and the new macOS `npm run test:real` exercise an isolated installed-Electron profile, real Connection/Gateway/Typert/ClientModules, failure retries, persistent Markdown and native rename into temporary Trash. No real profile/session/Trash writes; real-model mode is opt-in and GUI/live-Agent/Windows acceptance remains separate.
+
 ### Changed
 
 - Distillation now closes the chooser immediately and continues in the background, with per-session progress, readable failures, retry/direct-move actions and duplicate protection. Audit failures retain specific stage and cause messages while normalizing echoed body text; the Trash panel scans real Markdown artifacts across validated directories, showing copyable paths, time, source mode and statistics after reload. Synthetic regressions cover turn failures without body leakage, concurrent UI operations and persisted artifact discovery; real-model/GUI and Windows-native acceptance remain pending.

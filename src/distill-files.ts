@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { validateOutputParent } from './distill.js'
 import type { DistillFile, DistillFiles, TranscriptStats } from './types.js'
 
@@ -54,6 +54,7 @@ export class DistillFilesCatalog {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') warnings.push('Could not read distill directory catalog')
     }
     try { home ??= await this.home() } catch { /* each discovered directory has its validated home */ }
+    if (home) directories.set(join(dirname(home), 'd-trash-distill'), home)
     if (this.configured) {
       if (!isAbsolute(this.configured)) warnings.push('distillDir must be an absolute path')
       else if (home) directories.set(resolve(this.configured), home)

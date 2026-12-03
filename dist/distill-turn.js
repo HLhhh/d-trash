@@ -25,7 +25,7 @@ export async function distillTurn(agent, signal) {
             throw new Error('Invalid session sequence boundary');
         const requestId = `d-trash-distill-${randomUUID()}`;
         return await new Promise((resolve, reject) => {
-            let turn, owned = false, invalid;
+            let activeTurn, turn, owned = false, invalid;
             const texts = [];
             phase = 'subscribe';
             dispose = agent.ctx.on('session/event', (session, event) => {
@@ -37,19 +37,27 @@ export async function distillTurn(agent, signal) {
                     if (event.seq < boundary)
                         return;
                     const data = event.data;
-                    if (event.type === 'turn/start' && turn === undefined) {
+                    if (event.type === 'turn/start') {
                         if (!Number.isSafeInteger(data.turn))
                             throw new Error('Cannot identify the distillation turn: invalid turn/start');
-                        turn = data.turn;
+                        activeTurn = data.turn;
+                        if (!owned) {
+                            turn = activeTurn;
+                            invalid = undefined;
+                        }
                     }
+                    // Installed user/message has no turn field. Infer membership only
+                    // inside an observed turn/start..end; our request id is never foreign.
                     if (event.type === 'user/message') {
                         if (data.id === requestId) {
-                            if (owned || turn === undefined)
+                            if (activeTurn === undefined || (owned && activeTurn !== turn))
                                 throw new Error('Cannot identify the distillation turn');
+                            turn = activeTurn;
                             owned = true;
                         }
-                        else
-                            invalid ??= 'Concurrent input entered the distillation turn; retry after the session is idle';
+                        else if (turn !== undefined && (data.turn ?? activeTurn) === turn) {
+                            invalid ??= 'Concurrent input entered the distillation turn; wait until the session is idle, then retry';
+                        }
                     }
                     if (data.turn === turn && event.type === 'assistant/message') {
                         if (!owned)
@@ -64,6 +72,8 @@ export async function distillTurn(agent, signal) {
                     }
                     if (data.turn === turn && event.type === 'tool/call')
                         invalid ??= 'Distillation attempted a tool call';
+                    if (event.type === 'turn/end' && data.turn === activeTurn)
+                        activeTurn = undefined;
                     if (event.type === 'turn/end' && data.turn === turn) {
                         phase = 'completion';
                         if (!owned)

@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { validateOutputParent } from './distill.js';
 /** A directory catalog, never an authority for file existence or safe paths. */
 export class DistillFilesCatalog {
@@ -89,6 +89,8 @@ export class DistillFilesCatalog {
             home ??= await this.home();
         }
         catch { /* each discovered directory has its validated home */ }
+        if (home)
+            directories.set(join(dirname(home), 'd-trash-distill'), home);
         if (this.configured) {
             if (!isAbsolute(this.configured))
                 warnings.push('distillDir must be an absolute path');

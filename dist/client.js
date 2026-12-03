@@ -71,7 +71,8 @@
       distillRefresh: "Refresh artifacts",
       distillFilesFailed: "Could not load all distillation artifacts: {reason}",
       distillFilesEmpty: "No saved distillation artifacts found.",
-      distillStatsDetail: "Text messages: {text} \xB7 Oldest omitted: {omitted} \xB7 Truncated messages: {truncatedMessages} \xB7 Input characters: {chars}"
+      distillStatsDetail: "Text messages: {text} \xB7 Oldest omitted: {omitted} \xB7 Truncated messages: {truncatedMessages} \xB7 Input characters: {chars}",
+      distillRetryHint: "If the session is busy or concurrent input entered the turn, wait until it is idle, then retry. Retry checks admission again and sends a new distillation request."
     }
   };
 
@@ -137,7 +138,8 @@
       distillRefresh: "\u5237\u65B0\u4EA7\u7269",
       distillFilesFailed: "\u672A\u80FD\u52A0\u8F7D\u5168\u90E8\u63D0\u70BC\u4EA7\u7269\uFF1A{reason}",
       distillFilesEmpty: "\u6682\u65E0\u5DF2\u4FDD\u5B58\u7684\u63D0\u70BC\u4EA7\u7269\u3002",
-      distillStatsDetail: "\u6587\u672C\u6D88\u606F\uFF1A{text} \xB7 \u7701\u7565\u6700\u65E9\u6D88\u606F\uFF1A{omitted} \xB7 \u622A\u65AD\u6D88\u606F\uFF1A{truncatedMessages} \xB7 \u8F93\u5165\u5B57\u7B26\uFF1A{chars}"
+      distillStatsDetail: "\u6587\u672C\u6D88\u606F\uFF1A{text} \xB7 \u7701\u7565\u6700\u65E9\u6D88\u606F\uFF1A{omitted} \xB7 \u622A\u65AD\u6D88\u606F\uFF1A{truncatedMessages} \xB7 \u8F93\u5165\u5B57\u7B26\uFF1A{chars}",
+      distillRetryHint: "\u4F1A\u8BDD\u5FD9\u788C\u6216\u6DF7\u5165\u5E76\u53D1\u8F93\u5165\u65F6\uFF0C\u8BF7\u7B49\u4F1A\u8BDD\u7A7A\u95F2\u540E\u91CD\u8BD5\uFF1B\u91CD\u8BD5\u4F1A\u91CD\u65B0\u68C0\u67E5\u95E8\u7981\u5E76\u53D1\u9001\u65B0\u7684\u63D0\u70BC\u8BF7\u6C42\u3002"
     }
   };
 
@@ -395,6 +397,7 @@
   .trash-panel button:hover { background:var(--dsw-alias-interactive-bg-hover); }
   .trash-panel button:focus-visible { outline:2px solid var(--dsw-alias-border-l2); outline-offset:2px; }
   .trash-panel button:disabled { opacity:.5; cursor:default; }
+  .trash-panel .trash-retry { font-weight:600; border-width:2px; }
   .trash-panel .trash-danger { color:var(--dsw-alias-state-error-primary); }
   .trash-panel-list { list-style:none; padding:0; margin:16px 0; }
   .trash-panel-row { border-bottom:1px solid var(--dsw-alias-border-l2); padding:16px 0; }
@@ -759,7 +762,8 @@
                       { role: "alert", className: "trash-error" },
                       t(task.result || task.direct ? "moveFailed" : "distillFailed", { reason: task.error ?? "" })
                     ),
-                    h("button", { type: "button", onClick: () => background.start(task.sessionId) }, t("distillRetry")),
+                    h("p", { className: "trash-panel-note" }, t("distillRetryHint")),
+                    h("button", { type: "button", className: "trash-retry", onClick: () => background.start(task.sessionId) }, t("distillRetry")),
                     h("button", { type: "button", onClick: () => background.start(task.sessionId, true) }, t("distillTrashAnyway"))
                   ),
                   task.result && h("input", {
@@ -21194,7 +21198,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_distillSession_result$schema,
           jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "enum": ["session", "llm"] }, "provider": { "type": "string" }, "model": { "type": "string" }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }], "description": "null: the source Agent uses its own context; no plugin transcript." } }, "required": ["path", "summary", "mode", "transcript"], "additionalProperties": true }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 268, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 271, "column": 9 }
       },
       "trash/emptyTrash": {
         service: "trash",
@@ -21207,7 +21211,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_emptyTrash_result$schema,
           jsonSchema: { "type": "number" }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 243, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 246, "column": 9 }
       },
       "trash/listDistillFiles": {
         service: "trash",
@@ -21219,7 +21223,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_listDistillFiles_result$schema,
           jsonSchema: { "type": "object", "properties": { "files": { "type": "array", "items": { "type": "object", "properties": { "path": { "type": "string" }, "name": { "type": "string" }, "generatedAt": { "type": "string" }, "sessionId": { "type": "string" }, "mode": { "type": "string", "enum": ["session", "llm"] }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }] } }, "required": ["path", "name", "generatedAt", "sessionId", "mode", "transcript"], "additionalProperties": true } }, "warnings": { "type": "array", "items": { "type": "string" } } }, "required": ["files", "warnings"], "additionalProperties": true }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 303, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 306, "column": 9 }
       },
       "trash/listTrash": {
         service: "trash",
@@ -21232,7 +21236,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_listTrash_result$schema,
           jsonSchemaError: "typert tool schema: unsupported selected tuple type"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 462, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 465, "column": 9 }
       },
       "trash/removeFromTrash": {
         service: "trash",
@@ -21262,7 +21266,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_removeFromTrash_result$schema,
           jsonSchema: { "type": "boolean" }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 234, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 237, "column": 9 }
       },
       "trash/restoreSession": {
         service: "trash",
@@ -21292,7 +21296,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_restoreSession_result$schema,
           jsonSchemaError: "typert tool schema: unsupported void value"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 207, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 210, "column": 9 }
       },
       "trash/trashSession": {
         service: "trash",
@@ -21322,7 +21326,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_trashSession_result$schema,
           jsonSchemaError: "typert tool schema: unsupported void value"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 175, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 178, "column": 9 }
       }
     }
   }, external_exports);

@@ -59,6 +59,7 @@
     "distillRefresh": "刷新产物",
     "distillFilesFailed": "未能加载全部提炼产物：{reason}",
     "distillFilesEmpty": "暂无已保存的提炼产物。",
-    "distillStatsDetail": "文本消息：{text} · 省略最早消息：{omitted} · 截断消息：{truncatedMessages} · 输入字符：{chars}"
+    "distillStatsDetail": "文本消息：{text} · 省略最早消息：{omitted} · 截断消息：{truncatedMessages} · 输入字符：{chars}",
+    "distillRetryHint": "会话忙碌或混入并发输入时，请等会话空闲后重试；重试会重新检查门禁并发送新的提炼请求。"
   }
 }

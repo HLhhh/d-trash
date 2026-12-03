@@ -72,7 +72,7 @@ Agent 可使用 **`plugin_manager` → `install_bundle`**，将 `target` 设为�
 
 | Host 配置 | 默认值 | 含义 |
 | --- | --- | --- |
-| `distillDir` | `""` | 空串取源 cwd 下 d-trash-distill，否则填绝对目录；缺 cwd 时必须配置。拒绝 symlink/非 canonical 路径及 DSH 持久化 home 内目录。 |
+| `distillDir` | `""` | 优先采用有效的绝对配置目录；未配置时先用 `<cwd>/d-trash-distill`。该选择不安全或 cwd 缺失/非法时，回退 `<stat 反推 home 的父目录>/d-trash-distill`。各候选均须 canonical 且在持久化 home 外；都不可用才提示「请配置 distillDir」。产物列表重载后也能发现回退目录。 |
 
 生成前、创建目录前及创建后复核父目录/最终目录，排他创建保护已有文件，失败尽力清理本次残缺文件；不猜删目录。这不是防任意并发路径改名的原子事务。五分钟超时或 Host 卸载停止等待、丢弃迟到结果；不取消或销毁共享 agent。**已发送的提炼问答在失败后仍可能保留或继续。** 重试使用新请求 ID，会话仍活跃时拒绝。任务进度在本次 Client 生命周期中跨行/面板卸载保留；完整 Client 重载不恢复任务编排，文件仍可发现，但被中断的 Client 不会稍后自动收进。目录登记 best effort；Host 重启后若无可靠 stat 反推 home，目录登记/配置目录发现会提示警告，不猜测 home。清空回收站不删除提炼产物。失败审计记录具体阶段与 message/cause，规范化带标签或结构化字段夹带的正文，不序列化任意响应字段或堆栈。生成内容需人工检查再复用。
 
@@ -135,6 +135,22 @@ grep -h '"action":"recovery"' ~/.dsh/logs/trash.log ~/.dsh/logs/trash.log.[123]
 这不是跨进程强一致：其它实例已持有的旧句柄可继续将完整行写入轮转文件，使 `.1` 偏大。短时 `trash.log.rotate` 目录协调协作进程的轮转；guard 忙或崩溃残留时有界等待后降级 logger，不自动抢占。恢复与并发边界见 [DETAIL.md](./docs/DETAIL.md)。归档尚未生成时，glob 命令可能提示文件不存在。
 
 日志失败降级到 Host logger，不改变主操作结果。该文件用于诊断，不是移动操作的业务凭据存储。
+
+## 安装版自动端到端测试
+
+macOS 已安装 DSH 时运行：
+
+```sh
+npm run build
+npm test
+npm run test:real -- --report /tmp/d-trash-e2e-result.json
+```
+
+`test:real` 用安装版 Electron 的 Node 模式启动临时 desktop profile，复制 desktop 补丁、链接当前 checkout，仅启动必需服务，持久化全部指向合成 JSONL 会话与临时 storage。Connection 的 Client/Host RPC、Gateway、Typert、ClientModules 均用安装版实现；本地 Fetch carrier 与 hooks renderer 驱动打包 Client。确定性 sender/LLM adapter 覆盖直接收进、保存后自动收进、并发/路径/空摘要失败的一键重试、macOS 真实 rename 到**临时** `.Trash`、完整 Host/Client 重载。JSON 与 PASS/FAIL 汇总包含状态、元数据、审计断言；失败或缺少前置条件均非零退出，子进程失败也会清理临时数据。不 install_bundle、不写真实 profile/会话、不访问真实 `~/.Trash`。
+
+默认定位 `/Applications/DeepSeek Harness.app` 与 `~/.dsh/profiles/desktop`。其它安装位置可设置 `DSH_NODE_EXECUTABLE`、`DSH_INSTALL_DIR`（安装版 `app.asar/dsh` 目录）、`DSH_PROFILE_DIR`；源 profile 只读。报告仅允许写入临时目录，不传 `--report` 时写 OS 临时目录下 `d-trash-e2e-result.json`。
+
+可选真模型：在环境中提供 `DSH_E2E_MODEL_URL`（chat/completions 端点）、`DSH_E2E_MODEL`、`DSH_E2E_MODEL_API_KEY`，运行 `npm run test:real -- --real-model`。仅合成提示通过安装版 LlmRuntime 和发起真实请求的 adapter，不读取真实 profile 凭据，可能产生模型费用，默认测试不启用。两种模式仍使用合成 sender，不代表 live Agent 驱动或桌面 GUI 视觉验收。见[技术覆盖与验收清单](./docs/DETAIL.md#e2e-real)。
 
 ## License
 
