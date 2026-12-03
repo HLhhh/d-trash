@@ -3,7 +3,7 @@ import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Session } from '@deepseek-ai/dsh-session'
 import { abortable, type DistillReader, type DistillLlm, type ResolveAgent } from './distill.js'
-import { DISTILL_PROMPT, type TranscriptReader } from './distill-transcript.js'
+import { DISTILL_PROMPT, isDistillRequest, type TranscriptReader } from './distill-transcript.js'
 
 /** Structural subset of installed rc.5 GenerateOptions / StreamChunk. */
 export interface LlmStreamService {
@@ -72,12 +72,37 @@ export function llmService(ctx: Context): DistillLlm {
 
 /** Detached derived surface, not the live SessionStore; only used for fallback. */
 export function transcriptReader(persistence: () => SessionPersistence): TranscriptReader {
-  return async (id, signal) => {
+  return async (id, signal, exclusions) => {
     const handle = await persistence().open(id, 'read', { signal })
     try {
       const { events } = await handle.read(undefined, undefined, { signal })
       signal.throwIfAborted()
-      return Session.create(id, events, handle.header, handle.inheritedEventCount).deriveMessages()
+      // A prefix preserves surface-operation references and excludes the entire
+      // attempted turn, foreign input and any late answer, even after storage flush.
+      const beforeSeq = exclusions?.beforeSeq
+      const prefix = beforeSeq === undefined ? events : events.filter(event => event.seq < beforeSeq)
+      if (prefix.length < (handle.inheritedEventCount ?? 0)) throw new Error('Transcript boundary precedes inherited events')
+      const session = Session.create(id, prefix, handle.header, handle.inheritedEventCount)
+      const tainted = new Set<number>(), excluded = new Set<string>()
+      let turn: number | undefined
+      for (const event of prefix) {
+        if (event.type === 'turn/start') turn = event.data.turn
+        if (event.type === 'user/message' && isDistillRequest(event.data, exclusions?.requestId)) {
+          excluded.add(event.data.id)
+          if (turn !== undefined) tainted.add(turn)
+        }
+        if (event.type === 'turn/end') turn = undefined
+      }
+      // Remove historical distillation turns as well, using durable turn/id
+      // evidence; do not guess which ordinary user text belongs to a question.
+      turn = undefined
+      for (const event of prefix) {
+        if (event.type === 'turn/start') turn = event.data.turn
+        if (event.type === 'user/message' && turn !== undefined && tainted.has(turn)) excluded.add(event.data.id)
+        if (event.type === 'assistant/message' && tainted.has(event.data.turn)) excluded.add(event.data.message.id)
+        if (event.type === 'turn/end') turn = undefined
+      }
+      return session.deriveMessages().map(message => excluded.has(message.id) ? { ...message, content: [] } : message)
     } finally { await handle.close() }
   }
 }

@@ -2,7 +2,7 @@ import { mkdir, lstat, open, realpath, unlink } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { compressTranscript } from './distill-transcript.js';
-import { distillTurn, validateSummary } from './distill-turn.js';
+import { distillTurn, DistillTurnError, validateSummary } from './distill-turn.js';
 export class DistillError extends Error {
     stage;
     mode;
@@ -182,34 +182,47 @@ export class SessionDistiller {
                     throw error;
                 mode = 'llm';
             }
-            let body, provider, model, requestId;
+            let body = '', provider, model, requestId;
             let transcript = null;
-            if (mode === 'llm') {
-                stage = 'llm/transcript';
-                const compressed = compressTranscript(await abortable(this.readTranscript(id, signal), signal));
-                transcript = compressed.stats;
-                signal.throwIfAborted();
-                stage = 'llm';
-                const summary = await abortable(this.llm.summarize(compressed.text, signal), signal);
-                signal.throwIfAborted();
-                body = summary.body.trim();
-                provider = summary.provider;
-                model = summary.model;
-                validateSummary(body);
-            }
-            else {
+            let exclusions;
+            if (mode !== 'llm') {
                 mode = 'session';
                 const agent = found && 'agent' in found ? found.agent : undefined;
                 if (!agent || agent.session?.id !== id || !agent.options || !agent.ctx || !agent.inbox || typeof agent.send !== 'function') {
                     throw new Error('Session controller did not resolve an Agent for this session');
                 }
                 stage = 'turn';
-                const result = await distillTurn(agent, signal);
+                try {
+                    const result = await distillTurn(agent, signal);
+                    signal.throwIfAborted();
+                    body = result.body;
+                    requestId = result.requestId;
+                    provider = agent.options.provider;
+                    model = agent.options.model;
+                }
+                catch (error) {
+                    if (signal.aborted || !(error instanceof DistillTurnError) || !error.fallback || !this.llm || !this.readTranscript)
+                        throw error;
+                    exclusions = error.fallback;
+                    mode = 'llm';
+                }
+            }
+            if (mode === 'llm') {
+                stage = 'llm/transcript';
+                await validateOutputParent(directory, source.protectedHome);
                 signal.throwIfAborted();
-                body = result.body;
-                requestId = result.requestId;
-                provider = agent.options.provider;
-                model = agent.options.model;
+                const compressed = compressTranscript(await abortable(this.readTranscript(id, signal, exclusions), signal), exclusions);
+                transcript = compressed.stats;
+                signal.throwIfAborted();
+                stage = 'llm';
+                await validateOutputParent(directory, source.protectedHome);
+                signal.throwIfAborted();
+                const summary = await abortable(this.llm.summarize(compressed.text, signal), signal);
+                signal.throwIfAborted();
+                body = summary.body.trim();
+                provider = summary.provider;
+                model = summary.model;
+                validateSummary(body);
             }
             stage = mode === 'llm' ? 'llm/write' : 'write';
             signal.throwIfAborted();

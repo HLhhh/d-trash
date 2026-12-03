@@ -51,7 +51,7 @@
       clipboardUnavailable: "Clipboard access is unavailable in this context.",
       copyErrorUnknown: "Clipboard write failed without an error message.",
       copyManually: "Full ID selected below. Press Cmd/Ctrl+C to copy.",
-      distillConfirm: "Distill first? This adds a question and answer to the session; an unavailable agent uses a filtered LLM transcript instead.",
+      distillConfirm: "Distill first? This may add a question and answer to the session; an unavailable or busy agent, or concurrent input, automatically uses a filtered read-only LLM summary.",
       distillAndTrash: "Distill and move to trash",
       trashDirect: "Move directly",
       distillTrashAnyway: "Still move directly",
@@ -72,7 +72,7 @@
       distillFilesFailed: "Could not load all distillation artifacts: {reason}",
       distillFilesEmpty: "No saved distillation artifacts found.",
       distillStatsDetail: "Text messages: {text} \xB7 Oldest omitted: {omitted} \xB7 Truncated messages: {truncatedMessages} \xB7 Input characters: {chars}",
-      distillRetryHint: "If the session is busy or concurrent input entered the turn, wait until it is idle, then retry. Retry checks admission again and sends a new distillation request."
+      distillRetryHint: "Busy sessions or concurrent input automatically use a read-only LLM summary. If generation fails, retry checks all gates again; an idle session receives a new distillation request."
     }
   };
 
@@ -118,7 +118,7 @@
       clipboardUnavailable: "\u5F53\u524D\u73AF\u5883\u65E0\u6CD5\u8BBF\u95EE\u526A\u8D34\u677F\u3002",
       copyErrorUnknown: "\u526A\u8D34\u677F\u5199\u5165\u5931\u8D25\uFF0C\u672A\u63D0\u4F9B\u9519\u8BEF\u4FE1\u606F\u3002",
       copyManually: "\u4E0B\u65B9\u5DF2\u9009\u4E2D\u5B8C\u6574 ID\uFF0C\u8BF7\u6309 Cmd/Ctrl+C \u590D\u5236\u3002",
-      distillConfirm: "\u662F\u5426\u5148\u63D0\u70BC\uFF1F\u8FD9\u4F1A\u5411\u4F1A\u8BDD\u8FFD\u52A0\u4E00\u8F6E\u95EE\u7B54\uFF1B\u65E0\u6CD5\u53D6\u5F97 agent \u65F6\u6539\u7528\u5DF2\u7B5B\u9009\u8F6C\u5F55\u7684 LLM \u6458\u8981\u3002",
+      distillConfirm: "\u662F\u5426\u5148\u63D0\u70BC\uFF1F\u8FD9\u53EF\u80FD\u5411\u4F1A\u8BDD\u8FFD\u52A0\u4E00\u8F6E\u95EE\u7B54\uFF1B\u65E0\u6CD5\u53D6\u5F97 agent\u3001\u4F1A\u8BDD\u5FD9\u788C\u6216\u6DF7\u5165\u5E76\u53D1\u8F93\u5165\u65F6\uFF0C\u81EA\u52A8\u6539\u7528\u5DF2\u7B5B\u9009\u8F6C\u5F55\u7684\u53EA\u8BFB LLM \u6458\u8981\u3002",
       distillAndTrash: "\u63D0\u70BC\u5E76\u6536\u8FDB",
       trashDirect: "\u76F4\u63A5\u6536\u8FDB",
       distillTrashAnyway: "\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB",
@@ -139,7 +139,7 @@
       distillFilesFailed: "\u672A\u80FD\u52A0\u8F7D\u5168\u90E8\u63D0\u70BC\u4EA7\u7269\uFF1A{reason}",
       distillFilesEmpty: "\u6682\u65E0\u5DF2\u4FDD\u5B58\u7684\u63D0\u70BC\u4EA7\u7269\u3002",
       distillStatsDetail: "\u6587\u672C\u6D88\u606F\uFF1A{text} \xB7 \u7701\u7565\u6700\u65E9\u6D88\u606F\uFF1A{omitted} \xB7 \u622A\u65AD\u6D88\u606F\uFF1A{truncatedMessages} \xB7 \u8F93\u5165\u5B57\u7B26\uFF1A{chars}",
-      distillRetryHint: "\u4F1A\u8BDD\u5FD9\u788C\u6216\u6DF7\u5165\u5E76\u53D1\u8F93\u5165\u65F6\uFF0C\u8BF7\u7B49\u4F1A\u8BDD\u7A7A\u95F2\u540E\u91CD\u8BD5\uFF1B\u91CD\u8BD5\u4F1A\u91CD\u65B0\u68C0\u67E5\u95E8\u7981\u5E76\u53D1\u9001\u65B0\u7684\u63D0\u70BC\u8BF7\u6C42\u3002"
+      distillRetryHint: "\u4F1A\u8BDD\u5FD9\u788C\u6216\u6DF7\u5165\u5E76\u53D1\u8F93\u5165\u65F6\u81EA\u52A8\u6539\u7528\u53EA\u8BFB LLM \u6458\u8981\u3002\u751F\u6210\u5931\u8D25\u53EF\u91CD\u8BD5\uFF1B\u91CD\u8BD5\u4F1A\u91CD\u65B0\u68C0\u67E5\u5168\u90E8\u95E8\u7981\uFF0C\u7A7A\u95F2\u65F6\u53D1\u9001\u65B0\u7684\u63D0\u70BC\u8BF7\u6C42\u3002"
     }
   };
 

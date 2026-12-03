@@ -1,4 +1,4 @@
-> 2026-12-02 会话内问答修订：提炼当前以 PLAN「收进前向源会话提问」为准，以下原压缩分支及36组计数是历史审计快照，已废弃的 compaction 契约不再代表当前实现。新增回归见 scripts/distill-regressions.mjs：mode=session 的本轮 seq/UUID/turn 归属、活跃/待处理输入、超时/卸载、空/推理/工具/无可复用、重复/并发、写失败、父目录替换、直接收进；mode=llm 仅 resolve 失败，并有 seeded inheritedEventCount 漏参红灯对照。安装版 evidence 改核实 send/事件协议；真实模型/live agent/GUI gap 仍未关闭。M23 转到 distill-turn 文本过滤，M40/M41/M42 分别验证继承计数/发送前序号/同轮过滤，M22/M24/M25/M31/M32/M39 保留对应行为。
+> 2026-12-02 会话内问答修订：提炼当前以 PLAN「收进前向源会话提问」为准，以下原压缩分支及36组计数是历史审计快照，已废弃的 compaction 契约不再代表当前实现。新增回归见 scripts/distill-regressions.mjs：mode=session 的本轮 seq/UUID/turn 归属、活跃/待处理输入、超时/卸载、空/推理/工具/无可复用、重复/并发、写失败、父目录替换、直接收进；mode=llm 用于 resolve 失败、admission busy/pending 与明确 turn 并发/interrupted；过滤提炼请求及污染轮次，空/推理/工具/模型错误等不兜底，Turn [phase]: 恰一次；并有 seeded inheritedEventCount 漏参红灯对照。安装版 evidence 改核实 send/事件协议；真实模型/live agent/GUI gap 仍未关闭。M23 转到 distill-turn 文本过滤，M40/M41/M42 分别验证继承计数/发送前序号/同轮过滤，M22/M24/M25/M31/M32/M39 保留对应行为。
 
 # 计划 → 实现 → 测试可追溯审计
 
@@ -84,7 +84,7 @@
 | D15 | 5修订：distill started→completed/failed，模式reason；不主动记录正文/凭据 | `src/index.ts:255` | distill JSONL字段/不含Core a、LLM mode/失败阶段；第三方原错返回Client；审计持久具体message/cause并规范化正文回显 | covered |
 | D21 | 5修订审计：第三方压缩/模型异常不把正文/凭据写审计；Client保留完整cause | `src/index.ts:267` | audit distill-audit-privacy真实JSONL秘密哨兵先红后绿，stage/mode仍在；M39 | covered |
 | D16 | 5修订12-02：有compactNow优先官方；官方分支失败不得再转LLM | `src/distill.ts:100` | distill36组包含原compaction拒绝且无LLM；成功mode=compaction | covered |
-| D17 | 5修订12-02：仅缺服务时只读detached转录，默认模型LLM stream，无Agent/任务 | `src/distill-host.ts:43` | distill fallback成功 no resolver/compaction；discovery真实JSONL/Session/LlmRuntime+adapter | covered |
+| D17 | 5修订12-03：resolve/busy/并发时只读detached转录，发送前seq截断及提问/污染轮次排除；默认模型LLM stream，无新Agent/任务 | `src/distill-host.ts:43` | distill fallback成功 no resolver/compaction；discovery真实JSONL/Session/LlmRuntime+adapter | covered |
 | D18 | 5修订12-02：只留user/assistant text，单条4000总60000、原始surface编号、丢最早 | `src/distill-transcript.ts:20` | distill transcript过滤秘密哨兵/精确4000/4001/60000统计、输入不变 | covered |
 | D19 | 5修订12-02：LLM tools=[]；工具/非stop/流错/无finish/空/NO_REUSABLE/超限拒绝 | `src/distill-host.ts:63` | distill36组逐个错误无文件/marker，可重试；实际模型见GAP-M | covered |
 | D20 | 5修订12-02：mode/来源/provider/model/transcript统计真实显示，官方统计null | `src/client.ts:179` | client-panel中英两分支来源/20与12/截断、Markdown字段；不造0值 | covered |

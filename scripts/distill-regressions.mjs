@@ -10,7 +10,10 @@ import { compressTranscript, DISTILL_PROMPT } from '../dist/distill-transcript.j
 import { Session } from '@deepseek-ai/dsh-session'
 import { syntheticAgent } from './distill-agent.mjs'
 import { copy } from '../dist/client-copy.js'
+import { SessionDistiller } from '../dist/distill.js'
+import { TURN_PROMPT } from '../dist/distill-turn.js'
 
+const model = { currentSelection() { assert.equal(this, model); return { provider: 'synthetic', model: 'test', reasoningEffort: 'low' } } }
 let count = 0
 async function test(name, job) { await job(); count++; console.log(`PASS: distill: ${name}`) }
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -44,10 +47,13 @@ async function fixture(options = {}) {
     resolveAgent: options.resolveAgent ?? (async id => { calls.push(['resolve', id]); return { agent: agents.get(id) } }),
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.writeArtifact ? { writeArtifact: options.writeArtifact } : {}),
+    ...(options.transcript ? { transcript: options.transcript } : {}),
     ...(options.fallback ? { resolveAgent: options.resolveAgent ?? (async () => ({ error: Error('synthetic resolve failure') })),
       transcript: options.transcript ?? (async () => [{ role: 'user', content: [{ type: 'text', text: 'Reuse the verified build procedure.' }] }]) } : {}),
   }
   const trash = new TrashService(ctx, { distillDir: options.directory?.(root) ?? '' }, deps)
+  // Exercise Host audit of session errors when no auxiliary LLM is configured.
+  if (options.turnOnly) trash.distiller = new SessionDistiller(deps.reader, deps.resolveAgent, '', options.timeoutMs)
   const checkReadonly = async () => {
     assert.deepEqual(await hashes(), beforeHash)
     assert.deepEqual([...members], ['a', 'b'])
@@ -78,28 +84,37 @@ await test('success uses only our identified turn, excluding old, foreign and la
     await f.trash.trashSession('a'); assert.equal(f.medium.size, 1)
   } finally { await f.close() }
 })
-await test('active and pending sessions explicitly reject without a send or fallback', async () => {
+await test('active and pending sessions automatically use LLM without sending or clearing the inbox', async () => {
   for (const field of ['status', 'nextTurn', 'nextStep']) {
-    const f = await fixture({ services: { llm: { stream() { assert.fail('No fallback') } } } })
+    let calls = 0
+    const f = await fixture({ transcript: async () => [{ role: 'user', content: [{ type: 'text', text: 'Verified build procedure' }] }],
+      services: { agentDefaultModel: model, llm: { stream(options) { calls++; return successStream(options) } } } })
     try { const a = f.agents.get('a'); if (field === 'status') a.status = 'running'; else a.inbox[field].push({})
-      await assert.rejects(f.trash.distillSession('a'), /active or has pending input/); assert.equal(a.sent.length, 0); assert.equal(f.medium.size, 0); assert.deepEqual(await readdir(f.cwd), [])
+      const result = await f.trash.distillSession('a')
+      assert.equal(result.mode, 'llm'); assert.equal(calls, 1); assert.equal(a.sent.length, 0); assert.equal(f.medium.size, 0)
+      assert.equal(field === 'status' ? a.status : a.inbox[field].length, field === 'status' ? 'running' : 1)
+      assert.match(await readFile(result.path, 'utf8'), /Mode: llm/); await f.checkReadonly()
     } finally { await f.close() }
   }
 })
 for (const [name, content] of Object.entries({ empty: [], reasoning: [{ type: 'reasoning', text: 'thought' }], tool: [{ type: 'text', text: 'looks useful' }, { type: 'tool-call' }], none: [{ type: 'text', text: 'NO_REUSABLE_CONTENT' }], chinese: [{ type: 'text', text: '无可复用内容。' }], english: [{ type: 'text', text: 'There is nothing reusable in this conversation.' }] })) await test(`session ${name} fails without files or trash`, async () => {
-  const f = await fixture({ answer: async () => content })
+  const f = await fixture({ answer: async () => content, transcript() { assert.fail('Non-concurrent output must not read transcript') }, services: { llm: { stream() { assert.fail('No fallback') } } } })
   try { await assert.rejects(f.trash.distillSession('a'), /Distill \[turn\].*mode=session/); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); assert.equal(f.agents.get('a').listeners.size, 0) } finally { await f.close() }
 })
-await test('concurrent user input, interrupted responses, tool events and failed end refuse the whole turn', async () => {
+await test('without an auxiliary LLM, concurrent/interrupted input still rejects with one audited completion prefix', async () => {
   for (const variant of ['input', 'interrupted', 'tool', 'failed']) {
-    const f = await fixture({ answer: async (agent, turn) => {
+    const f = await fixture({ turnOnly: true, answer: async (agent, turn) => {
       if (variant === 'input') agent.emit('user/message', { id: 'user-steering' })
       if (variant === 'interrupted') agent.emit('assistant/message', { turn, interrupted: true, message: { content: [{ type: 'text', text: 'partial' }] } })
       if (variant === 'tool') agent.emit('tool/call', { turn })
       if (variant === 'failed') throw Error('model failure')
       return [{ type: 'text', text: 'Useful-looking output' }]
     } })
-    try { await assert.rejects(f.trash.distillSession('a'), /Distill \[turn\]/); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0) } finally { await f.close() }
+    try { await assert.rejects(f.trash.distillSession('a'), /Distill \[turn\]/); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0)
+      const rows = (await readFile(join(f.home, 'logs/trash.log'), 'utf8')).trim().split('\n').map(JSON.parse)
+      const reason = rows.find(row => row.action === 'distill' && row.stage === 'failed').reason
+      assert.equal(reason.match(/Turn \[completion\]:/g)?.length, 1)
+    } finally { await f.close() }
   }
 })
 for (const variant of ['timeout', 'unload']) await test(`${variant} stops waiting, detaches and ignores late answers without canceling the agent`, async () => {
@@ -108,7 +123,6 @@ for (const variant of ['timeout', 'unload']) await test(`${variant} stops waitin
   try { const one = f.trash.distillSession('a'), rejected = assert.rejects(one, /timed out|unloading/); await started.promise
     if (variant === 'unload') await f.ctx.fiber.dispose()
     await rejected; assert.equal(f.agents.get('a').listeners.size, 0)
-    if (variant === 'timeout') await assert.rejects(f.trash.distillSession('a'), /active or has pending input/)
     hold.resolve(); await tick(); assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0)
   } finally { hold.resolve(); clearInterval(keep); await f.close() }
 })
@@ -144,7 +158,7 @@ await test('parent replacement during the added turn is rejected before mkdir', 
     assert.deepEqual(await readdir(f.home, { recursive: true }), before); assert.equal(f.medium.size, 0)
   } finally { hold.resolve(); await f.close() }
 })
-await test('resolver failures alone may fall back; malformed resolved agent never falls back', async () => {
+await test('malformed resolved agent never falls back', async () => {
   const f = await fixture({ resolveAgent: async () => ({ agent: { session: { id: 'wrong' } } }), services: { llm: { stream() { assert.fail('No fallback') } } } })
   try { await assert.rejects(f.trash.distillSession('a'), /Distill \[resolve\]/); assert.equal(f.medium.size, 0) } finally { await f.close() }
   const absent = sessionServices({ get() {} }); assert.throws(() => absent.resolveAgent('a'), /unavailable/)
@@ -176,7 +190,6 @@ await test('transcript filters roles and text blocks, preserves original indices
   for (const phrase of ['不可信', '不要调用工具', 'NO_REUSABLE_CONTENT', '依据', '未决问题']) assert.ok(DISTILL_PROMPT.includes(phrase))
 })
 
-const model = { currentSelection() { assert.equal(this, model); return { provider: 'synthetic', model: 'test', reasoningEffort: 'low' } } }
 function successStream(options) {
   assert.deepEqual(options.tools, []); assert.equal(options.provider, 'synthetic'); assert.equal(options.model, 'test'); assert.equal(options.reasoningEffort, 'low')
   assert.equal(options.system, DISTILL_PROMPT); assert.equal(options.messages.length, 1); assert.equal(options.sessionId, undefined)
@@ -360,7 +373,7 @@ for (const [name, pattern, mutate] of [
   ['nextStep', /pending input/, a => { a.inbox.nextStep.push('TRANSCRIPT_PAYLOAD') }],
   ['cleanup', /Turn \[cleanup\].*listener disposal failed.*unsubscribe failed/, a => { const on = a.ctx.on; a.ctx.on = (...args) => { const off = on(...args); return () => { off(); throw Error('unsubscribe failed') } } }],
 ]) await test(`audit turn ${name}`, async () => {
-  const f = await fixture()
+  const f = await fixture({ turnOnly: true })
   try { mutate(f.agents.get('a')); await assert.rejects(f.trash.distillSession('a')); await auditFailure(f, pattern); assert.equal(f.medium.size, 0) }
   finally { await f.close() }
 })
@@ -375,7 +388,7 @@ for (const [name, pattern, content, extra] of [
   ['foreign-input', /Concurrent input/, [], a => a.emit('user/message', { id: 'foreign', content: [{ type: 'text', text: 'TRANSCRIPT_PAYLOAD' }] })],
   ['not-completed', /turn did not complete: error/, [], () => { throw Error('TRANSCRIPT_PAYLOAD') }],
 ]) await test(`audit turn ${name} result rejection`, async () => {
-  const f = await fixture({ answer: async (a, turn) => { extra?.(a, turn); return content } })
+  const f = await fixture({ turnOnly: true, answer: async (a, turn) => { extra?.(a, turn); return content } })
   try { await assert.rejects(f.trash.distillSession('a')); await auditFailure(f, pattern); assert.equal(f.medium.size, 0) }
   finally { await f.close() }
 })
@@ -477,7 +490,7 @@ for (const [reason, expected] of [
   ...['blocked', 'max-tokens', 'interrupted', 'forked', 'hook-policy'].map(kind => [{ kind }, new RegExp(`turn did not complete: ${kind}`)]),
   [{ kind: 'unknown body TRANSCRIPT_PAYLOAD' }, /turn did not complete: unknown/],
 ]) await test(`audit structured turn/end ${reason.kind}`, async () => {
-  const f = await fixture()
+  const f = await fixture({ turnOnly: true })
   try {
     const a = f.agents.get('a')
     a.send = m => { a.emit('turn/start', { turn: 1 }); a.emit('user/message', m); a.emit('turn/end', { turn: 1, reason }) }
@@ -516,9 +529,9 @@ await test('protected cwd fallback is discoverable without registry and invalid 
     assert.equal(f.agents.get('a').sent.length, 0); assert.equal(f.medium.size, 0)
   } finally { await f.close() }
 })
-await test('concurrent failure retries through admission after idle with a fresh UUID; unrelated/own messages do not contaminate', async () => {
+await test('without auxiliary LLM, concurrent retries recheck admission; unrelated/own messages do not contaminate', async () => {
   let attempts = 0
-  const f = await fixture({ answer: async (a, turn, message) => {
+  const f = await fixture({ turnOnly: true, answer: async (a, turn, message) => {
     if (++attempts === 1) a.emit('user/message', { id: 'steering' })
     else {
       a.emit('user/message', { id: 'other-turn', turn: turn - 1 })
@@ -540,6 +553,107 @@ await test('concurrent failure retries through admission after idle with a fresh
     assert.equal(sent.length, 2); assert.notEqual(sent[0].id, sent[1].id)
     assert.match(await readFile(result.path, 'utf8'), new RegExp(sent[1].id))
     await f.trash.trashSession('a'); assert.ok(f.medium.has('a')); assert.ok(f.archived.has('a'))
+  } finally { await f.close() }
+})
+
+for (const variant of ['input', 'assistant-interrupted', 'end-interrupted']) await test(`${variant} automatically falls back to a clean pre-send transcript and audits llm`, async () => {
+  const session = Session.create(`fallback-${variant}`)
+  const user = (id, text) => ({ id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
+  const assistant = (turn, text) => ({ turn, step: 1, stream: [], message: { id: `assistant-${session.seq}`, role: 'assistant', source: { kind: 'model', provider: 'synthetic', model: 'test' }, content: [{ type: 'text', text }] } })
+  session.append('user/message', user('original', 'Verified original build procedure'), { surfaceOp: 'append' })
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', user('old-prompt-without-plugin-id', TURN_PROMPT), { surfaceOp: 'append' })
+  session.append('user/message', user('old-foreign', 'OLD_POLLUTED_INPUT'), { surfaceOp: 'append' })
+  session.append('assistant/message', assistant(1, 'OLD_POLLUTED_ANSWER'), { surfaceOp: 'append' })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  session.append('user/message', user('recent', 'Recent verified context'), { surfaceOp: 'append' })
+  const boundary = session.seq
+  let reads = 0, closes = 0, calls = 0, requestId
+  const read = transcriptReader(() => ({ async open(id, access) {
+    assert.equal(access, 'read')
+    return { header: session.header, async read() { return { events: session.snapshotEvents() } }, async close() { closes++ } }
+  } }))
+  const f = await fixture({ transcript: async (id, signal, exclusions) => {
+    reads++; assert.deepEqual(exclusions, { beforeSeq: boundary, requestId }); return read(session.id, signal, exclusions)
+  }, services: { agentDefaultModel: model, llm: { stream(options) {
+    calls++
+    const text = options.messages[0].content[0].text
+    assert.match(text, /Verified original build procedure/); assert.match(text, /Recent verified context/)
+    assert.ok(!text.includes(TURN_PROMPT)); assert.ok(!text.includes(requestId)); assert.doesNotMatch(text, /POLLUTED|LATE_INPUT/)
+    return (async function* () { yield { type: 'text-delta', index: 0, text: `## Filtered evidence\n${text}` }; yield { type: 'finish', reason: { kind: 'stop' } } })()
+  } } } })
+  try {
+    const agent = f.agents.get('a'); agent.session.seq = boundary
+    agent.send = message => {
+      agent.sent.push(message); requestId = message.id
+      const append = (type, data, surface = false) => {
+        const event = session.append(type, data, ...(surface ? [{ surfaceOp: 'append' }] : []))
+        agent.session.seq = session.seq
+        for (const listener of agent.listeners) listener(agent.session, event)
+      }
+      append('turn/start', { turn: 2 }); append('user/message', message, true)
+      if (variant === 'input') append('user/message', user('foreign', 'POLLUTED_CURRENT_INPUT'), true)
+      append('assistant/message', { ...assistant(2, 'POLLUTED_CURRENT_ANSWER'), ...(variant === 'assistant-interrupted' ? { interrupted: true } : {}) }, true)
+      append('turn/end', { turn: 2, reason: { kind: variant === 'end-interrupted' ? 'interrupted' : 'completed' } })
+      append('user/message', user('late', 'LATE_INPUT'), true)
+    }
+    const result = await f.trash.distillSession('a'), md = await readFile(result.path, 'utf8')
+    assert.equal(result.mode, 'llm'); assert.equal(reads, 1); assert.equal(closes, 1); assert.equal(calls, 1)
+    assert.match(md, /Mode: llm/); assert.match(md, /Plugin LLM fallback \(filtered transcript\)/); assert.match(md, /Recent verified context/)
+    assert.ok(!md.includes(TURN_PROMPT)); assert.ok(!md.includes(requestId)); assert.doesNotMatch(md, /POLLUTED|LATE_INPUT/)
+    assert.equal(agent.sent.length, 1); assert.equal(agent.listeners.size, 0); assert.equal(f.medium.size, 0)
+    const audit = await readFile(join(f.home, 'logs/trash.log'), 'utf8'); assert.match(audit, /"stage":"completed".*"reason":"llm"/)
+    await f.checkReadonly()
+  } finally { await f.close() }
+})
+await test('LLM compression excludes plugin prompt text, plugin message ids and the current request id', async () => {
+  const messages = [
+    { role: 'user', id: 'ordinary', content: [{ type: 'text', text: 'Verified useful context' }] },
+    { role: 'user', id: 'current-id', content: [{ type: 'text', text: 'current request' }] },
+    { role: 'user', id: 'd-trash-distill-old', content: [{ type: 'text', text: 'old request' }] },
+    { role: 'user', content: [{ type: 'text', text: TURN_PROMPT }] },
+  ]
+  const compressed = compressTranscript(messages, { requestId: 'current-id' })
+  assert.equal(compressed.stats.originalMessages, 4); assert.equal(compressed.stats.retainedMessages, 1)
+  assert.equal(compressed.text, '[原始消息 1 / user]\nVerified useful context')
+})
+await test('an unfinished historical plugin turn excludes its answer without hiding earlier ordinary input', async () => {
+  const session = Session.create('unfinished-plugin-turn')
+  const user = (id, text) => ({ id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
+  session.append('user/message', user('earlier', 'Earlier clean input'), { surfaceOp: 'append' })
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', user('d-trash-distill-old', 'old plugin request'), { surfaceOp: 'append' })
+  session.append('assistant/message', { turn: 1, step: 1, stream: [], interrupted: true, message: { id: 'old-answer', role: 'assistant', source: { kind: 'model', provider: 'synthetic', model: 'test' }, content: [{ type: 'text', text: 'POLLUTED_ANSWER' }] } }, { surfaceOp: 'append' })
+  const reader = transcriptReader(() => ({ async open() { return { header: session.header, async read() { return { events: session.snapshotEvents() } }, async close() {} } } }))
+  const compressed = compressTranscript(await reader(session.id, new AbortController().signal))
+  assert.equal(compressed.text, '[原始消息 1 / user]\nEarlier clean input')
+})
+await test('pre-send prefix preserves seeded inherited events and rejects a boundary inside the inherited seed', async () => {
+  const session = Session.create('seeded-prefix')
+  session.append('user/message', { id: 'seed-user', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Inherited clean context' }] }, { surfaceOp: 'append' })
+  const inheritedEventCount = session.seq, header = { ...session.header, isSeeded: true }
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', { id: 'd-trash-distill-attempt', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: TURN_PROMPT }] }, { surfaceOp: 'append' })
+  let closes = 0
+  const reader = transcriptReader(() => ({ async open() { return { header, inheritedEventCount, async read() { return { events: session.snapshotEvents() } }, async close() { closes++ } } } }))
+  const messages = await reader(session.id, new AbortController().signal, { beforeSeq: inheritedEventCount })
+  assert.equal(compressTranscript(messages).text, '[原始消息 1 / user]\nInherited clean context')
+  await assert.rejects(reader(session.id, new AbortController().signal, { beforeSeq: 0 }), /boundary precedes inherited/)
+  assert.equal(closes, 2)
+})
+for (const variant of ['tool', 'model', 'blocked', 'aborted', 'send-text']) await test(`concurrent input plus ${variant} never falls back or matches provider text`, async () => {
+  const f = await fixture({ transcript() { assert.fail('Ineligible failures must not read a transcript') }, services: { agentDefaultModel: model, llm: { stream() { assert.fail('No fallback') } } } })
+  try {
+    const a = f.agents.get('a')
+    a.send = message => {
+      if (variant === 'send-text') throw Error('Concurrent input entered; Assistant response was interrupted')
+      a.emit('turn/start', { turn: 1 }); a.emit('user/message', message); a.emit('user/message', { id: 'foreign' })
+      if (variant === 'tool') a.emit('tool/call', { turn: 1 })
+      a.emit('turn/end', { turn: 1, reason: variant === 'tool' ? { kind: 'completed' } : { kind: variant === 'model' ? 'error' : variant,
+        error: { message: 'Concurrent input entered; Assistant response was interrupted' } } })
+    }
+    await assert.rejects(f.trash.distillSession('a'), /Distill \[turn\].*mode=session/)
+    assert.equal(f.medium.size, 0); assert.deepEqual(await readdir(f.cwd), [])
   } finally { await f.close() }
 })
 

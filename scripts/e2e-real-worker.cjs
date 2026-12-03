@@ -15,6 +15,7 @@ const home = path.join(temporary, 'home'), directory = path.join(home, 'profiles
 const sourceProfile = process.env.DSH_PROFILE_DIR
 const realModel = process.argv.includes('--real-model')
 const checks = [], contexts = [], mounts = [], sources = new Map(), agents = new Map(), modes = new Map(), wire = []
+const fallbackInputs = []
 const protectedFiles = ['package.json', 'cordis.patch.yml', 'cordis.yml', 'pnpm-lock.yaml'].map(name => path.join(sourceProfile, name))
 const hashes = () => protectedFiles.map(file => [file, fs.existsSync(file) ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null])
 const before = hashes()
@@ -51,7 +52,7 @@ async function bootHost(seed = false) {
     await installed('@deepseek-ai/dsh-session-persistence-jsonl').apply(seedContext, { root: path.join(home, 'sessions'), compression: 'none' })
     persistence = seedContext.get('sessionPersistence')
     const { Session } = installed('@deepseek-ai/dsh-session')
-    for (const id of ['direct', 'success', 'concurrent', 'path', 'empty']) {
+    for (const id of ['direct', 'success', 'concurrent', 'busy', 'path', 'empty']) {
       const base = Session.create(`e2e-${id}`)
       const session = Session.create(base.id, undefined, { ...base.header, cwd: home })
       session.append('user/message', { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Synthetic test: save Markdown before archiving; retain workspace files.' }] }, { surfaceOp: 'append' })
@@ -74,10 +75,17 @@ async function bootHost(seed = false) {
   trash.purger.systemTrash = new NativeSystemTrash('darwin', () => temporary)
   assert.equal(process.platform, 'darwin', 'This journey requires real macOS rename; other platforms fail explicitly')
   const llm = host.get('llm')
+  const { TURN_PROMPT } = await import('../dist/distill-turn.js')
+  host.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'e2e', model: realModel ? process.env.DSH_E2E_MODEL : 'deterministic' }) })
   const { LlmAdapter } = installed('@deepseek-ai/dsh-llm')
   class Adapter extends LlmAdapter {
     async *stream(options) {
       assert.deepEqual(options.tools, [])
+      const input = options.messages.map(m => m.content.filter(b => b.type === 'text').map(b => b.text).join('\n')).join('\n')
+      if (input.includes('[原始消息 ')) {
+        assert.ok(!input.includes(TURN_PROMPT)); assert.doesNotMatch(input, /POLLUTED_EXTERNAL|d-trash-distill-/)
+        fallbackInputs.push(input)
+      }
       let body = '## Verified workflow\nSave Markdown before archiving.\n\n## Evidence\nThe synthetic user requested that order.\n\n## Open questions\nNone.'
       if (realModel) {
         const response = await fetch(process.env.DSH_E2E_MODEL_URL, { method: 'POST', signal: options.signal,
@@ -108,6 +116,8 @@ async function bootHost(seed = false) {
             const writer = await persistence.open(id, 'write')
             const append = async (type, data, surface = false) => {
               const event = session.append(type, data, ...(surface ? [{ surfaceOp: 'append' }] : []))
+              // Installed JSONL subscribes to session/event and appends to the
+              // active writer; flushing here waits for that production path.
               for (const published of session.snapshotEvents().filter(e => e.seq >= persistedCursor)) host.emit('session/event', session, published)
               persistedCursor = session.seq
               await writer.flush()
@@ -115,7 +125,10 @@ async function bootHost(seed = false) {
             const current = ++turn
             try {
               await append('turn/start', { turn: current }); await append('step/start', { turn: current, step: 1 }); await append('user/message', message, true)
-              if (modes.get(id) === 'concurrent') await append('user/message', { ...message, id: randomUUID() }, true)
+              if (modes.get(id) === 'concurrent') {
+                for (let n = 0; n < 3; n++) await append('user/message', { ...message, id: randomUUID(), content: [{ type: 'text', text: `POLLUTED_EXTERNAL_${n}` }] }, true)
+                agent.inbox.nextTurn.push({ id: 'ongoing-external-input' })
+              }
               let body = ''
               if (modes.get(id) !== 'empty') for await (const chunk of llm.stream({ provider: 'e2e', model: agent.options.model, messages: [
                 { role: 'user', content: [{ type: 'text', text: 'Synthetic test: save Markdown before archiving; retain workspace files.' }] }, message], tools: [], signal: new AbortController().signal })) {
@@ -229,22 +242,51 @@ async function main() {
     assert.ok(completed >= 0); assert.ok(audit.findIndex(x => x.sessionId === 'e2e-success' && x.action === 'trashSession' && x.stage === 'complete') > completed)
     return { markdownFieldsValidated: true, savedBeforeTrash: true, marker: true, archived: true, workspaceRetained: true, sourceRetained: true, path: file.path, mode: file.mode, requestId: agents.get('e2e-success').sent[0] }
   })
-  for (const kind of ['concurrent', 'path', 'empty']) await check(`Client ${kind} failure retains state; one-click idle retry rechecks gates`, async () => {
+  await check('IM-like continuous concurrent session automatically falls back to LLM', async () => {
+    const id = 'e2e-concurrent', before = fallbackInputs.length
+    modes.set(id, 'concurrent'); client.choose(id, 'distillAndTrash')
+    await until(async () => (await rows()).some(([key]) => key === id), 'concurrent automatic LLM fallback')
+    const agent = agents.get(id); await agent.job
+    assert.equal(agent.sent.length, 1); assert.equal(agent.inbox.nextTurn.length, 1)
+    assert.equal(fallbackInputs.length, before + 1)
+    const file = (await api.listDistillFiles()).value.files.find(row => row.sessionId === id)
+    assert.equal(file.mode, 'llm'); assert.ok(file.transcript.retainedMessages > 0)
+    const md = fs.readFileSync(file.path, 'utf8'), { TURN_PROMPT } = await import('../dist/distill-turn.js')
+    assert.match(md, /Mode: llm/); assert.match(md, /Plugin LLM fallback/); assert.ok(!md.includes(TURN_PROMPT)); assert.doesNotMatch(md, /POLLUTED_EXTERNAL/)
+    const persisted = fs.readFileSync(sources.get(id), 'utf8')
+    assert.ok(persisted.includes(TURN_PROMPT)); assert.match(persisted, /POLLUTED_EXTERNAL_2/)
+    await until(() => text(panel.render()).includes(client.t('distillModeLlm')), 'LLM source in Client receipt')
+    const audit = fs.readFileSync(path.join(home, 'logs/trash.log'), 'utf8').trim().split('\n').map(JSON.parse).filter(row => row.sessionId === id)
+    const completed = audit.findIndex(row => row.action === 'distill' && row.stage === 'completed' && row.reason === 'llm')
+    assert.ok(completed >= 0); assert.ok(!audit.some(row => row.action === 'distill' && row.stage === 'failed'))
+    assert.ok(audit.findIndex(row => row.action === 'trashSession' && row.stage === 'complete') > completed)
+    assert.ok(fs.existsSync(sources.get(id))); assert.ok(registry.list().some(w => w.sessionIds.includes(id)))
+    return { mode: file.mode, sends: 1, foreignMessages: 3, pendingInputRetained: true, filteredInputChecked: true, promptPersistedButExcluded: true, clientModeVisible: true, auditMode: 'llm', savedBeforeAutomaticTrash: true }
+  })
+  await check('busy admission automatically falls back to LLM without sending', async () => {
+    const id = 'e2e-busy', { agent } = await host.get('sessionController').resolveAgent(id), before = fallbackInputs.length
+    agent.status = 'running'; agent.inbox.nextStep.push({ id: 'external-active-input' })
+    client.choose(id, 'distillAndTrash')
+    await until(async () => (await rows()).some(([key]) => key === id), 'busy automatic LLM fallback')
+    assert.equal(agent.sent.length, 0); assert.equal(agent.status, 'running'); assert.equal(agent.inbox.nextStep.length, 1)
+    assert.equal(fallbackInputs.length, before + 1)
+    const file = (await api.listDistillFiles()).value.files.find(row => row.sessionId === id); assert.equal(file.mode, 'llm')
+    return { mode: file.mode, sends: 0, activeAndPendingInputRetained: true }
+  })
+  for (const kind of ['path', 'empty']) await check(`Client ${kind} failure retains state; one-click idle retry rechecks gates`, async () => {
     const id = `e2e-${kind}`
     // Block the validated fallback with a file; configured cwd is protected.
     const output = path.join(temporary, 'd-trash-distill'), parked = path.join(temporary, 'parked-output')
     if (kind === 'path') { fs.renameSync(output, parked); fs.writeFileSync(output, 'synthetic path denial') } else modes.set(id, kind)
     client.choose(id, 'distillAndTrash')
-    const expected = kind === 'concurrent' ? /Concurrent input/ : kind === 'path' ? /请配置 distillDir/ : /No assistant text summary/
+    const expected = kind === 'path' ? /请配置 distillDir/ : /No assistant text summary/
     await until(() => expected.test(text(panel.render())), `${kind} failure UI`)
     await agents.get(id)?.job; await assertUntouched(id)
     assert.equal((await api.listDistillFiles()).value.files.some(file => file.sessionId === id), false)
     if (kind === 'path') { assert.equal(agents.has(id), false); fs.unlinkSync(output); fs.renameSync(parked, output) }
     else {
       const agent = agents.get(id); assert.equal(agent.status, 'idle')
-      agent.inbox.nextTurn.push({ id: 'pending-current-input' }); client.retry(id)
-      await until(() => /pending input/.test(text(panel.render())), 'retry busy admission'); assert.equal(agent.sent.length, 1); await assertUntouched(id)
-      agent.inbox.nextTurn.length = 0
+      assert.equal(agent.sent.length, 1)
     }
     modes.delete(id); client.retry(id)
     await until(async () => (await rows()).some(([key]) => key === id), 'retry automatic trash'); await agents.get(id).job
@@ -253,7 +295,7 @@ async function main() {
     const audit = fs.readFileSync(path.join(home, 'logs/trash.log'), 'utf8').trim().split('\n').map(JSON.parse)
     assert.ok(audit.some(x => x.sessionId === id && x.action === 'distill' && x.stage === 'failed' && expected.test(x.reason)))
     assert.ok(audit.some(x => x.sessionId === id && x.action === 'distill' && x.stage === 'completed'))
-    return { sessionId: id, rejectedWithoutMarkerArchiveOrFile: true, retainedMembershipAndSource: true, pendingRetryRefusedWithoutSend: kind !== 'path', retryCompletedAndTrashed: true, requestIds: agents.get(id).sent, failure: audit.find(x => x.sessionId === id && x.action === 'distill' && x.stage === 'failed').reason }
+    return { sessionId: id, rejectedWithoutMarkerArchiveOrFile: true, retainedMembershipAndSource: true, retryCompletedAndTrashed: true, requestIds: agents.get(id).sent, failure: audit.find(x => x.sessionId === id && x.action === 'distill' && x.stage === 'failed').reason }
   })
   await check('removeFromTrash uses real macOS exclusive rename into temporary .Trash', async () => {
     const id = 'e2e-direct', source = path.dirname(sources.get(id)), beforeFiles = fs.readdirSync(source)
@@ -276,19 +318,19 @@ async function main() {
     return { destination: path.join(temporary, '.Trash', destinations[0]), sourceAbsent: true, lockRetained: true, dev: identity.dev, ino: identity.ino, payloadHashesMatch: true, fileCount: beforeFiles.length, stages: audit.map(row => row.stage) }
   })
   await check('full Host/Client reload preserves disk artifacts, archive and markers', async () => {
-    const files = (await api.listDistillFiles()).value.files; assert.equal(files.length, 4)
+    const files = (await api.listDistillFiles()).value.files; assert.equal(files.length, 5)
     for (const a of agents.values()) await a.job
     for (const mount of mounts.splice(0)) mount.unmount()
     await browser.fiber.dispose(); await host.fiber.dispose(); agents.clear()
     await bootHost(); client = await bootClient()
     const reloaded = await api.listDistillFiles(); assert.equal(reloaded.ok, true); assert.deepEqual(reloaded.value.files, files)
-    assert.equal((await rows()).length, 4)
+    assert.equal((await rows()).length, 5)
     await until(() => text(panel.render()).includes(path.basename(files[0].path)), 'reloaded Client artifact view')
     // Discovery remains independent of the best-effort directory registry.
     fs.unlinkSync(path.join(home, 'logs/trash-distill-directories.jsonl')); host.get('trash').distillFiles.directories.clear()
     assert.deepEqual((await api.listDistillFiles()).value.files, files)
     assert.ok(wire.some(x => x.endpoint === 'trash/distillSession')); assert.ok(wire.some(x => x.endpoint === 'trash/removeFromTrash'))
-    return { artifacts: files.length, markers: 4, rpcEndpoints: [...new Set(wire.map(x => x.endpoint))], transport: 'generated Client → installed Connection client envelopes → local Fetch Request/Response carrier → installed HostConnection routing → Gateway → strict Typert → Host' }
+    return { artifacts: files.length, markers: 5, rpcEndpoints: [...new Set(wire.map(x => x.endpoint))], transport: 'generated Client → installed Connection client envelopes → local Fetch Request/Response carrier → installed HostConnection routing → Gateway → strict Typert → Host' }
   })
 }
 let failure
@@ -303,7 +345,7 @@ main().catch(error => { failure = error.stack }).finally(async () => {
   } catch (error) { failure ||= error.stack; checks.push({ name: 'safety/teardown', passed: false, error: error.stack }) }
   finally {
     sandbox.restore(); fs.rmSync(temporary, { recursive: true, force: true })
-    console.log('E2E_RESULT ' + JSON.stringify({ passed: !failure, checks, error: failure, cleaned: !fs.existsSync(temporary), realModel, acceptance: ['Review all PASS evidence', 'Confirm idle guidance and retry affordance in authorized test UI', 'Confirm selectable artifact paths and reload visibility'], boundaries: ['Electron Node mode; no graphical desktop window/visual QA', 'Synthetic sender with installed Session/Cordis/JSONL and LlmRuntime adapter', 'Local Fetch carrier uses installed Connection client/Host RPC routing and Gateway; no fake RPC results or RPC overrides', 'Temporary native macOS Trash only; no real system Trash or profile mutations'] }))
+    console.log('E2E_RESULT ' + JSON.stringify({ passed: !failure, checks, error: failure, cleaned: !fs.existsSync(temporary), realModel, acceptance: ['Review all PASS evidence', 'Confirm continuous input automatically yields an LLM source receipt in authorized test UI', 'Confirm selectable artifact paths and reload visibility'], boundaries: ['Electron Node mode; no graphical desktop window/visual QA', 'Synthetic sender with installed Session/Cordis/JSONL and LlmRuntime adapter', 'Local Fetch carrier uses installed Connection client/Host RPC routing and Gateway; no fake RPC results or RPC overrides', 'Temporary native macOS Trash only; no real system Trash or profile mutations'] }))
     process.exitCode = failure ? 1 : 0
   }
 })

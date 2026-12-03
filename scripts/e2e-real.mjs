@@ -33,6 +33,10 @@ try {
   const lines = (child.stdout || '').split('\n')
   const payload = lines.findLast(line => line.startsWith('E2E_RESULT '))
   report = payload ? JSON.parse(payload.slice(11)) : { passed: false, checks: [], error: child.error?.message || `Electron exited ${child.status}/${child.signal} without report`, output: lines.slice(-25) }
+  if (!report.checks.some(check => check.name === 'IM-like continuous concurrent session automatically falls back to LLM' && check.passed)) {
+    report.passed = false
+    report.error ||= 'Required continuous-input → automatic LLM fallback check did not pass'
+  }
   if (child.status !== 0 || child.error || child.signal) report.passed = false
 } catch (error) { report = { passed: false, checks: [], error: error.message }; reportPath = join(realpathSync(tmpdir()), `d-trash-e2e-failure-${process.pid}.json`) }
 finally { if (temporary) rmSync(temporary, { recursive: true, force: true }) }
@@ -42,5 +46,5 @@ writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n')
 for (const check of report.checks) console.log(`${check.passed ? 'PASS' : 'FAIL'}: ${check.name}${check.error ? ': ' + check.error : ''}`)
 console.log(`${report.passed ? 'PASS' : 'FAIL'}: installed Electron E2E (${report.checks.length} checks). JSON: ${reportPath}`)
 if (report.error) console.error(report.error)
-console.log('用户验收清单：确认报告全部 PASS；在获授权的测试会话确认忙碌提示/醒目重试；确认产物路径可复制及重载可见。GUI 视觉与真实模型质量不由默认 harness 证明。')
+console.log('用户验收清单：确认报告全部 PASS；在获授权的测试会话确认持续并发输入自动改用 LLM 且显示来源；确认产物路径可复制及重载可见。GUI 视觉与真实模型质量不由默认 harness 证明。')
 process.exitCode = report.passed ? 0 : 1

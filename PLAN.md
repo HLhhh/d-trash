@@ -613,10 +613,10 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 
 ### 做法
 
-1. `sessionController.resolveAgent(id)` → 原 agent；发送前检查 status=idle 且 nextTurn/nextStep 均空，否则明确拒绝并提示等空闲重试。不静默排队。订阅 agent.ctx 的 session/event，记录发送前 seq 与唯一 UUID，以 `agent.send(identified user message,'next-turn',true)` 追加提炼请求。
-2. 只接受 boundary 之后、我们 message id 被提交后的同 turn assistant/message text，并等该 turn/end completed。旧消息、其它会话/turn、后续回答均不能当结果；同轮混入其它 user/message、工具事件/块、中断/失败/空/仅推理/明确无可复用一律失败。提示词要求结构化 Markdown、对话依据、不编造、不调工具。提示词不能保证模型服从；出现工具调用即拒绝产物，不接管源 agent 的工具执行器。
-3. 五分钟超时或卸载 abort 等待并移除监听，不 cancel/销毁共享 agent，迟到不写文件不收进。已发送问答留在会话，不回滚；不自动重发。每次显式重试新 UUID，仍活跃时拒绝；同 session 操作串行，不同 session 可并行。
-4. **仅 resolveAgent 抛错或返回 error 时**使用 LLM fallback；已成功解析但忙碌、提问/结果/写入失败绝不转 LLM。真实 16baf84c 的只读临时副本复现定位 seeded 会话漏传 inheritedEventCount；补传后能派生 57 user/202 assistant，真实日志 hash 不变。保留已修复 fallback，read handle → `Session.create(id,events,header,inheritedEventCount)` → deriveMessages → finally close。默认 DSH 模型、tools=[]；只保留 user/assistant text，单条≤4000、整体≤60000（含提示/编号），丢工具/附件/推理/系统，旧消息优先省略。空输入、非 stop/不完整流、工具、空结果、无可复用均失败。
+1. `sessionController.resolveAgent(id)` → 原 agent；发送前检查 status=idle 且 nextTurn/nextStep 均空，否则不发送并自动走只读 LLM。不静默排队。订阅 agent.ctx 的 session/event，记录发送前 seq 与唯一 UUID，以 `agent.send(identified user message,'next-turn',true)` 追加提炼请求。
+2. 只接受 boundary 之后、我们 message id 被提交后的同 turn assistant/message text，并等该 turn/end completed。旧消息、其它会话/turn、后续回答均不能当结果；同轮外部 user/message、assistant interrupted 或 turn/end interrupted 改走只读 LLM；工具事件/块、模型错误、其它未完成原因、空/仅推理/明确无可复用仍失败，并发混合工具/模型等失败也不兜底。提示词要求结构化 Markdown、对话依据、不编造、不调工具。提示词不能保证模型服从；出现工具调用即拒绝产物，不接管源 agent 的工具执行器。
+3. 五分钟超时或卸载 abort 等待并移除监听，不 cancel/销毁共享 agent，迟到不写文件不收进。已发送问答留在会话，不回滚；不自动重发。每次显式重试重新过门禁，空闲时用新 UUID，仍活跃时改走只读 LLM；同 session 操作串行，不同 session 可并行。
+4. resolveAgent 抛错或返回 error，以及 admission busy/pending、明确的 turn 并发/中断使用 LLM fallback；旧「resolve-only、忙碌/并发须等空闲重试」**已废弃**，因为持续外部输入的 IM 会话无法靠等待稳定提炼。其它提问/结果/写入失败不转 LLM，不按异常文本匹配触发。真实 16baf84c 的只读临时副本复现定位 seeded 会话漏传 inheritedEventCount；补传后能派生 57 user/202 assistant，真实日志 hash 不变。保留已修复 fallback，read handle → `Session.create(id,events,header,inheritedEventCount)` → deriveMessages → finally close。默认 DSH 模型、tools=[]；只保留 user/assistant text，单条≤4000、整体≤60000（含提示/编号），丢工具/附件/推理/系统，旧消息优先省略。空输入、非 stop/不完整流、工具、空结果、无可复用均失败。
 5. mode=session|llm；主路径 transcript=null（会话自身上下文，无自造统计），Markdown 记录 request UUID，fallback 显示真实默认 provider/model 与筛选统计。locale 唯一 UI 文案源，确认框明示追加一轮与 fallback。
 6. 沿用 distillDir、默认 UTC-date/shortid 文件名、重名 UUID、wx、目录/文件权限、前后父目录复核、残缺文件清理；失败不猜删目录。Client 仅在保存成功后调用 trashSession；两步非原子，收进失败保留文件。提炼不写 marker/归档/归属。
 
@@ -648,7 +648,7 @@ Host 的两条成功分支共用 `purgeSession`：确认日志已删除或首次
 
 ### 目标与范围
 
-修复失败审计丢原因、等待模型占住确认框、文件回执重载丢失三处问题。保留源会话问答/resolve-only LLM、成功写 md 后才收进、直接收进不提炼。旧「确认框全程等待、行卸载禁止后续收进、产物仅 Client 内存」已废弃：它们阻塞操作并让真实文件难以发现。旧「日志只写 request failed」已废弃：正文需规范化，阶段化错误原因必须可追踪。
+修复失败审计丢原因、等待模型占住确认框、文件回执重载丢失三处问题。保留源会话问答/有条件只读 LLM（忙碌/并发扩展见末节）、成功写 md 后才收进、直接收进不提炼。旧「确认框全程等待、行卸载禁止后续收进、产物仅 Client 内存」已废弃：它们阻塞操作并让真实文件难以发现。旧「日志只写 request failed」已废弃：正文需规范化，阶段化错误原因必须可追踪。
 
 ### 做法
 
@@ -675,7 +675,7 @@ build、npm test、清除 DSH_PROFILE_DIR 的安装版 rc.5 test:discovery、npm
 ### 做法
 
 1. 初次选址：优先有效绝对 distillDir，未配则先用 cwd/d-trash-distill；配置候选不安全或 cwd 缺失/非法/默认目录受保护时，回退 stat 反推 home 的父目录下 d-trash-distill；仍不安全才明确提示「请配置 distillDir」。每个候选完整 canonical/目录类型/protectedHome 校验；生成后复核失败不重新选址或发送。旧「缺 cwd 必须配置、默认路径受保护立即失败」已废弃，因为没有给这类正常会话提供安全出口。产物扫描新增该回退目录，重载/登记缺失仍可发现。
-2. 只对非本请求且属于当前 turn 的 user/message 判并发；user/message 无 turn 时用 turn/start..end 区间，本请求重复通知不判污染。旧「所有其它 user/message 都污染」已废弃，因为范围超出本轮。保留实时 inbox 非空即拒绝；没有证据允许插件清陈旧 pending。UI 显示等会话空闲后重试并突出按钮；失败后显式重试重新 read/path/resolve/admission、新 UUID，仍忙/有 pending 不发送、不兜底。
+2. 只对非本请求且属于当前 turn 的 user/message 判并发；user/message 无 turn 时用 turn/start..end 区间，本请求重复通知不判污染。旧「所有其它 user/message 都污染」已废弃，因为范围超出本轮。保留实时 inbox 非空时不发送，不清 pending。旧「忙碌/并发等空闲重试、绝不兜底」**已废弃**：持续外部输入的会话现按末节自动改用只读 LLM；失败后的显式重试仍重新 read/path/resolve/admission，空闲时发送新 UUID，仍忙则只读兜底。
 3. scripts/e2e-real.mjs/npm run test:real 启动安装版 Electron Node 模式，用临时 desktop profile 复制补丁并链接本插件，合成 sessions home。安装版 boot、Storage/WorkspaceRegistry/JSONL、Typert/Gateway、Connection Client/Host RPC、ClientModules/打包 Client、Session/Cordis/LlmRuntime 真实执行；仅物理 Fetch carrier、hooks renderer、sender/adapter 为测试替身，不 mock RPC 返回。只启动白名单服务，不启动其它桌面插件。
 4. 覆盖直接收进、存 md 后自动收进、并发/路径/空摘要失败不收进/无产物与一键重试、macOS 原生同卷整体 rename 到临时 .Trash、完整 Host/Client 重载与去登记目录发现。断言 marker/归档/归属、Markdown 字段和请求 UUID、审计失败原因/阶段及保存先于收进、源/目标目录 dev/ino/文件哈希。fs guard、native 目标断言、源 profile 文件 hash 和父子进程清理共同限制只写临时根。输出 JSON、可读 PASS/FAIL 与用户验收清单，失败/缺前置条件非零退出。
 5. --real-model 可选，仅显式环境提供的 chat/completions 端点/模型/密钥，经安装版 LlmRuntime adapter 发送合成提示；默认不调真模型、不读取真实凭据。真实 sender 仍为合成实现，不声称 live Agent loop 验收。
@@ -687,3 +687,26 @@ build、npm test、清除 DSH_PROFILE_DIR 的安装版 rc.5 test:discovery、npm
 ### 明确不做什么
 
 不改 DSH 核心/真实 profile、不 install_bundle、不触真实会话或真实 ~/.Trash、不发布/推送；所有会话与移动均合成临时数据。默认不用真实模型；本轮 --real-model 未执行。Electron Node 模式 + renderer 不代表真实桌面窗口/视觉验收，Fetch carrier 不覆盖 TCP/WebSocket/认证/网络恢复，临时废纸篓不证明系统展示/Put Back。Windows 原生、live Agent loop 与模型质量仍独立待验，不扩大平台/版本声明，不削弱路径/轮次/锁门禁或承诺跨进程原子事务。
+
+
+## 第 5 期提炼并发兜底与错误前缀修订 — 已交付（2026-12-03，隔离验收）
+
+### 目标与范围
+
+让持续有 IM/外部输入的会话可完成提炼，修复 Turn [phase]: 重复前缀；只扩展提炼分支，不改 5.1/5.2。旧「忙碌/并发明确失败且绝不兜底」已废弃，因为等待空闲无法解决持续输入。
+
+### 做法
+
+1. distillTurn 的事件回调只拒绝原错，外层统一归一 phase 并包装一次；cleanup 保留原 cause。用 DistillTurnError 的结构化 eligibility 标识 busy/pending、同轮 foreign user/message、assistant interrupted 与 turn/end interrupted，不靠模型/服务错误文案猜测。turn 等到结束后才判断；并发同时出现工具、未绑定请求、模型错误或其它非 completed 原因均阻止兜底。空/仅推理/无可复用/工具/模型错误单独出现也不兜底；超时/卸载/清理失败不兜底。
+2. SessionDistiller 在 resolve 失败或上述已识别条件时仅切换一次 mode=llm，不重发/取消共享 agent、不清 inbox。turn 兜底把发送前 seq 和 requestId 传给只读 transcriptReader，仅用 seq 之前的日志前缀构建 detached Session（保留 header/inheritedEventCount），排除本次提问、污染 turn 及之后的迟到内容。历史 TURN_PROMPT 或插件命名空间 ID/本请求 ID 的提问，以及有 turn/id 依据的同轮 user/assistant 均置空；保留派生 surface 的消息编号。无可靠轮次信息时不猜删普通对话。busy/resolve 兜底读取当时的已持久化转录，不能保证包含未 flush 的最新输入。
+3. 原转录 text/角色/长度限制、默认模型、tools=[]、输出校验继续生效，LLM 前及写入前重新验目录。回执、Client、Markdown 与 completed 审计明示 llm，不冒充源会话回答；LLM 失败仍不产物/不收进。已发送问答不回滚，成功保存后 Client 才收进。
+
+### 验收标准与执行
+
+回归断言注入并发后的失败审计恰有一个 Turn [completion]:（显式无辅助 LLM 的 Host fixture）；active/nextTurn/nextStep busy→LLM、同轮外部输入/两种 interrupted→LLM，输入与 Markdown 均无提问/历史污染/本次污染/迟到片段；空/仅推理/无可复用/工具/模型错误及并发混合工具/模型失败不读转录、不调用 LLM；resolve 抛错/返回 error 仍可兜底。安装版 test:real 强制检查持续三条并发输入且 pending 仍在→自动 LLM 成功，并核对真实 JSONL 含原提问但 LLM 输入/产物排除、Client 来源、完成审计、文件先存后收进；另测 busy 不发问及完整重载后的五份产物。
+
+build、test、清除 DSH_PROFILE_DIR 的安装版 rc.5 test:discovery、test:real --report /tmp/d-trash-e2e-result.json、pack dry-run 的本轮证据与计数见本地 CODEX_CONCURRENT_FIX.md。与既有 GUI/Windows 真机记录分开，不扩大 rc.2/rc.5 边界。
+
+### 明确不做什么与剩余边界
+
+不改 DSH 核心/真实 profile、不 install_bundle、不操作真实会话/真实系统回收站，不动 5.1/5.2、包身份/版本/domain；无发布/推送。只读兜底基于已持久化前缀，可能舍弃并发期间的有效新内容；既有宿主压缩可使早期内容不可见。默认确定性 sender/adapter 与 Electron Node 模式不证明真实模型质量、live Agent loop、GUI、网络恢复或 Windows 原生验收。路径检查仍非跨进程原子事务。

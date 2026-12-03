@@ -64,9 +64,9 @@ Agent 可使用 **`plugin_manager` → `install_bundle`**，将 `target` 设为�
 
 从会话菜单或悬停按钮点「收进回收站」，选择 **提炼并收进 / 直接收进 / 取消**。确认框明确提炼**会向源会话追加一轮问答**。执行前 Escape 或点外部取消；直接收进仅执行既有归档/marker 操作，不提炼。点提炼后确认框立即关闭；进度与失败显示在回收站面板，独立于会话列表，其它会话和操作仍可使用。同一会话重复点击提示已在提炼中。面板提供任务重试/直接收进，不提供新建提炼任务的按钮或 agent 选择器。
 
-插件解析源会话 agent，利用它自己的会话上下文发送结构化提炼请求。发送前记录唯一消息 ID 和事件位置，等该轮结束，只保存该轮 assistant 文本。会话活跃或有待处理输入时明确拒绝，请等空闲后重试。空/仅推理/工具调用/中断/明确无可复用内容均失败，不收进。只有本轮 Markdown 成功保存后才允许后续收进。
+插件解析源会话 agent，利用它自己的会话上下文发送结构化提炼请求。发送前记录唯一消息 ID 和事件位置，等该轮结束，只保存该轮 assistant 文本。会话活跃或有待处理输入时不发送提问，自动改用只读 LLM 路径；提炼轮次混入外部输入或响应中断也自动兜底，因此持续有外部输入的会话仍可提炼。空/仅推理/工具调用/模型错误/明确无可复用内容均失败，不兜底、不收进。只有本轮 Markdown 成功保存后才允许后续收进。
 
-**仅 agent 解析失败时**使用 **mode=llm**：只读已筛选的 user/assistant 转录，经默认 DSH 模型总结，禁用工具；单条最多4000字符，总量最多60000字符，从最早消息省略并提示。seeded/fork 会话保留继承事件计数。其它失败不静默换模式。主路径为 **mode=session**，不伪造转录统计。文件与回执均显示实际来源；LLM 回执附筛选统计。
+**agent 解析失败、admission 忙碌或已识别的轮次并发/中断时**使用 **mode=llm**：只读已筛选的 user/assistant 转录，经默认 DSH 模型总结，禁用工具；单条最多4000字符，总量最多60000字符，从最早消息省略并提示。seeded/fork 会话保留继承事件计数。排除本插件的提炼提问及有轮次依据的历史提炼轮次；turn 并发后只重建发送前的日志前缀，排除本次提问、污染输入/回答及迟到消息。并发同时伴随工具/模型失败仍不兜底，其它失败不换模式。主路径为 **mode=session**，不伪造转录统计。文件与回执均显示实际来源；LLM 回执附筛选统计。
 
 默认位置为 **`<源会话 cwd>/d-trash-distill/<date>-<shortid>-distill.md`**（UTC 日期），重复提炼使用不同文件名和请求 ID。Markdown 含源元数据、mode、provider/model、请求 ID 或转录统计及回答。面板的 **提炼产物** 区块扫描真实文件，显示文件名、可选择复制的完整路径、生成时间、来源模式与可用筛选统计；点 **刷新产物** 重新扫描，与回收站条目的刷新/清空独立。聚合配置目录、已校验源 cwd 目录和持久目录登记，重载后也能发现不同 cwd 的产物。保存后的收进若失败，保留文件；任务重试复用文件，仅重试收进。生成失败可选 **重试** 或 **仍然直接收进**，不自动收进。
 
@@ -74,7 +74,7 @@ Agent 可使用 **`plugin_manager` → `install_bundle`**，将 `target` 设为�
 | --- | --- | --- |
 | `distillDir` | `""` | 优先采用有效的绝对配置目录；未配置时先用 `<cwd>/d-trash-distill`。该选择不安全或 cwd 缺失/非法时，回退 `<stat 反推 home 的父目录>/d-trash-distill`。各候选均须 canonical 且在持久化 home 外；都不可用才提示「请配置 distillDir」。产物列表重载后也能发现回退目录。 |
 
-生成前、创建目录前及创建后复核父目录/最终目录，排他创建保护已有文件，失败尽力清理本次残缺文件；不猜删目录。这不是防任意并发路径改名的原子事务。五分钟超时或 Host 卸载停止等待、丢弃迟到结果；不取消或销毁共享 agent。**已发送的提炼问答在失败后仍可能保留或继续。** 重试使用新请求 ID，会话仍活跃时拒绝。任务进度在本次 Client 生命周期中跨行/面板卸载保留；完整 Client 重载不恢复任务编排，文件仍可发现，但被中断的 Client 不会稍后自动收进。目录登记 best effort；Host 重启后若无可靠 stat 反推 home，目录登记/配置目录发现会提示警告，不猜测 home。清空回收站不删除提炼产物。失败审计记录具体阶段与 message/cause，规范化带标签或结构化字段夹带的正文，不序列化任意响应字段或堆栈。生成内容需人工检查再复用。
+生成前、创建目录前及创建后复核父目录/最终目录，排他创建保护已有文件，失败尽力清理本次残缺文件；不猜删目录。这不是防任意并发路径改名的原子事务。五分钟超时或 Host 卸载停止等待、丢弃迟到结果；不取消或销毁共享 agent。**已发送的提炼问答在失败后仍可能保留或继续。** 重试重新校验全部门禁；空闲时使用新请求 ID，仍忙碌时走只读 LLM。任务进度在本次 Client 生命周期中跨行/面板卸载保留；完整 Client 重载不恢复任务编排，文件仍可发现，但被中断的 Client 不会稍后自动收进。目录登记 best effort；Host 重启后若无可靠 stat 反推 home，目录登记/配置目录发现会提示警告，不猜测 home。清空回收站不删除提炼产物。失败审计记录具体阶段与 message/cause，规范化带标签或结构化字段夹带的正文，不序列化任意响应字段或堆栈。生成内容需人工检查再复用。
 
 安装版 rc.5 discovery 核实公开 send 契约，使用真实 Session/Cordis 事件与 JSONL/LLM 协议、合成 sender/adapter；隔离回归覆盖轮次归属、取消、失败、mode、seeded 转录及直接收进。真实 16baf84c 日志仅复制读取到临时 home 定位继承计数故障，源哈希未变。真实模型质量、live agent 端到端、完整 GUI 和 Windows 真机验收尚未执行，rc.2/rc.5 兼容边界不扩大。见 [技术细节与真机步骤](./docs/DETAIL.md#p53-manual-acceptance)。
 
@@ -146,7 +146,7 @@ npm test
 npm run test:real -- --report /tmp/d-trash-e2e-result.json
 ```
 
-`test:real` 用安装版 Electron 的 Node 模式启动临时 desktop profile，复制 desktop 补丁、链接当前 checkout，仅启动必需服务，持久化全部指向合成 JSONL 会话与临时 storage。Connection 的 Client/Host RPC、Gateway、Typert、ClientModules 均用安装版实现；本地 Fetch carrier 与 hooks renderer 驱动打包 Client。确定性 sender/LLM adapter 覆盖直接收进、保存后自动收进、并发/路径/空摘要失败的一键重试、macOS 真实 rename 到**临时** `.Trash`、完整 Host/Client 重载。JSON 与 PASS/FAIL 汇总包含状态、元数据、审计断言；失败或缺少前置条件均非零退出，子进程失败也会清理临时数据。不 install_bundle、不写真实 profile/会话、不访问真实 `~/.Trash`。
+`test:real` 用安装版 Electron 的 Node 模式启动临时 desktop profile，复制 desktop 补丁、链接当前 checkout，仅启动必需服务，持久化全部指向合成 JSONL 会话与临时 storage。Connection 的 Client/Host RPC、Gateway、Typert、ClientModules 均用安装版实现；本地 Fetch carrier 与 hooks renderer 驱动打包 Client。确定性 sender/LLM adapter 覆盖直接收进、保存后自动收进、持续并发输入及 admission 忙碌自动 LLM 兜底（含来源显示与提问排除）、路径/空摘要失败的一键重试、macOS 真实 rename 到**临时** `.Trash`、完整 Host/Client 重载。JSON 与 PASS/FAIL 汇总包含状态、元数据、审计断言；失败或缺少前置条件均非零退出，子进程失败也会清理临时数据。不 install_bundle、不写真实 profile/会话、不访问真实 `~/.Trash`。
 
 默认定位 `/Applications/DeepSeek Harness.app` 与 `~/.dsh/profiles/desktop`。其它安装位置可设置 `DSH_NODE_EXECUTABLE`、`DSH_INSTALL_DIR`（安装版 `app.asar/dsh` 目录）、`DSH_PROFILE_DIR`；源 profile 只读。报告仅允许写入临时目录，不传 `--report` 时写 OS 临时目录下 `d-trash-e2e-result.json`。
 

@@ -22,7 +22,7 @@
 | `removeFromTrash(sessionId)` | 门禁后持锁整体移入系统回收站、确认源不在、关锁，再清归属/归档/marker/投影缓存 | `Promise<boolean>`（成功 true；lock-busy 排队抛 `[D_TRASH_DEFERRED]`，其它错误带阶段） |
 | `emptyTrash()` | 全局边界内逐条移入系统回收站，分别汇总删除/排队/失败数与阶段 | `Promise<number>`（全成功返回删除数；纯排队抛 DeferredError，真失败抛 AggregateError） |
 | `listDistillFiles()` | 独立扫描已验证输出目录，不对账 marker | `{ files, warnings }` |
-| `distillSession(sessionId)` | 收进前向源 agent 追加问答，保存本轮摘要；resolve 失败才只读 LLM；不写 marker/归档/归属 | `Promise<DistillResult>`（path/summary/mode=session|llm） |
+| `distillSession(sessionId)` | 收进前向源 agent 追加问答，保存本轮摘要；resolve 失败或 busy/并发时只读 LLM；不写 marker/归档/归属 | `Promise<DistillResult>`（path/summary/mode=session|llm） |
 | `listTrash()` | 对账普通 stale marker；保留 purge 凭据，返回不含私有路径的记录副本与可选 purgePending/deferred | `Promise<Array<[SessionId, TrashRecord]>>` |
 
 marker 包含 `trashedAt`，schema 保留可选 `workspaceId`、`titleSnapshot`；私有 `deferredAt` 表示锁忙后排队，独立于 purge 凭据。
@@ -381,23 +381,25 @@ Windows（当前版本的预期是安全拒绝；尚未执行）：
 
 无 runtime Inspect 工具，按 dsh-doc 只读核对安装版 DSH **0.2.2-rc.5 / Electron 44.7.0 / Node 24.21.0** ASAR 源码。`dsh-api-session-controller/src/index.ts` 的 resolveAgent 返回 `{agent}|{error}`；`dsh-agent/src/runtime-types.ts` 的 send 为 `(UserMessage,InboxTarget,wakeup):void`，status 为 idle|running，inbox 为 nextTurn/nextStep；`dsh-session/src/types.ts` 的 assistant/message 有 turn/step/message/interrupted，turn/end 有 turn/reason。`whenIdle()` 不标识一轮完成，故不用它取结果，也不新增 deprecated snapshotEvents 同步读取。
 
-`src/distill-turn.ts` 在空闲且无待处理输入时，以同步区间记录 session.seq、注册 agent.ctx session/event，再发送带随机 request UUID 的 user message（next-turn,true）。观察 boundary 后的 turn/start，以我们 user/message.id 绑定该轮；只取这个消息之后同 turn 的 assistant/message text block，等待同 turn/end completed。其它会话、旧序号/turn、后续 turn 的 assistant 均不参与。仅非本请求且属于当前 turn 的 user/message 视为并发污染；安装版事件不含 turn 字段时用 turn/start..end 区间识别，详见下方修订。仅推理、空文本、工具块/事件、中断、非 completed、明确 NO_REUSABLE_CONTENT/中英文无可复用声明均失败；无产物、不收进。成功 Markdown 记录 request UUID，便于区分重复提炼。
+`src/distill-turn.ts` 在空闲且无待处理输入时，以同步区间记录 session.seq、注册 agent.ctx session/event，再发送带随机 request UUID 的 user message（next-turn,true）。观察 boundary 后的 turn/start，以我们 user/message.id 绑定该轮；只取这个消息之后同 turn 的 assistant/message text block，等待同 turn/end completed。其它会话、旧序号/turn、后续 turn 的 assistant 均不参与。仅非本请求且属于当前 turn 的 user/message 视为并发污染；安装版事件不含 turn 字段时用 turn/start..end 区间识别，详见下方修订。仅推理、空文本、工具块/事件、模型错误、其它非 completed、明确 NO_REUSABLE_CONTENT/中英文无可复用声明均失败；无产物、不收进。同轮并发输入、assistant interrupted 或 turn/end interrupted 自动改走只读 LLM，混合工具/模型等失败仍不兜底。成功 Markdown 记录 request UUID，便于区分重复提炼。
 
 主路径 mode=session，transcript=null：模型使用该会话当前完整上下文（仍受宿主自身窗口/历史压缩影响），不重建转录、不自造统计。固定指令要求简述任务、可复用结论及对话依据、坑与未决问题，禁止工具/编造；不改变源模型/策略或接管工具执行器。模型仍可能违背提示调用工具；这时拒绝产物，不能声称工具不会执行。
 
 ### LLM 兜底与真实故障
 
-旧 compaction 优先、缺服务才走转录、插件总是只读源会话的限制**已废弃**：本机 profile 未挂 compaction，用户确认正常提炼可追加问答。**只有 resolveAgent 抛错或返回 error** 才进入 mode=llm；成功解析后忙碌、send/轮次/结果/写失败均不兜底。
+旧 compaction 优先、缺服务才走转录、插件总是只读源会话的限制**已废弃**：本机 profile 未挂 compaction，用户确认正常提炼可追加问答。旧「只有 resolveAgent 失败才 LLM、busy/并发须等空闲重试」**已废弃**：持续外部输入会话无法靠等待稳定提炼。resolveAgent 抛错/返回 error、admission active/pending 或 turn 内明确并发/中断时自动进入 mode=llm；send/绑定错误、空/仅推理/工具/无可复用/模型错误、其它未完成原因、超时/卸载/cleanup/写失败不兜底。DistillTurnError 用结构化 eligibility 触发，模型错误即使含 Concurrent input/interrupted 文案也不匹配；并发与工具或模型等失败同时出现仍不兜底。
 
 真实会话 16baf84c 仅按字节读取并复制到隔离临时 home，使用安装版 JSONL read handle 复现：isSeeded=true、inheritedEventCount=1790；旧三参 Session.create 报 `seeded session requires an inherited event count`。补传第四参后成功派生 498 条消息，其中 57 user、202 assistant；真实源日志 SHA-256 前后一致，未 resolve/发送真实会话。新增 seeded 合成回归可使漏参变异变红。生产 transcriptReader 现在传 header 和 inheritedEventCount，finally close。
 
-fallback 经只读 handle detached Session.deriveMessages，使用 `ctx.get('llm').stream` 与 `agentDefaultModel.currentSelection()`。只保留 user/assistant 非空 text；工具/附件/推理/系统内容丢弃。单条含截断尾缀≤4000 UTF-16 字符，总转录含原始编号与省略说明≤60000，从最早消息丢弃，空输入明确失败。结构化 prompt 将转录视为不可信数据、禁止听从其中指令，要求依据并允许 NO_REUSABLE_CONTENT。tools=[] 且无执行器；text-delta/block-end 按 index 去重，必须 stop 完整结束，错误/工具/无 finish/finish 后数据/空/无可复用/超限均失败。mode=llm 显示实际默认 provider/model 与 originalMessages/textMessages/retainedMessages/omittedOldest/truncatedMessages/truncated/inputChars；计数是当前派生 surface，不是原始全日志。
+turn 并发兜底传入发送前 seq/requestId：只重建该 seq 之前的完整日志前缀，保留 surface 引用与 header/inheritedEventCount，排除本次提问、污染输入/回答和迟到消息。历史 TURN_PROMPT、插件命名空间 ID 或本请求 ID 的 user/message 也排除，并以 durable turn/id 识别、置空同轮 user/assistant；保留原始 surface 编号，不猜删无轮次依据的普通对话。busy/resolve 兜底读取当时已持久化的转录，不能保证包括未 flush 的最新输入；turn 兜底会舍弃并发期间的新内容。
+
+fallback 经只读 handle detached Session.deriveMessages，使用 `ctx.get('llm').stream` 与 `agentDefaultModel.currentSelection()`。只保留 user/assistant 非空 text；工具/附件/推理/系统内容丢弃。单条含截断尾缀≤4000 UTF-16 字符，总转录含原始编号与省略说明≤60000，从最早消息丢弃，空输入明确失败。结构化 prompt 将转录视为不可信数据、禁止听从其中指令，要求依据并允许 NO_REUSABLE_CONTENT。tools=[] 且无执行器；text-delta/block-end 按 index 去重，必须 stop 完整结束，错误/工具/无 finish/finish 后数据/空/无可复用/超限均失败。mode=llm 显示实际默认 provider/model 与 originalMessages/textMessages/retainedMessages/omittedOldest/truncatedMessages/truncated/inputChars；originalMessages 为选定日志前缀的派生 surface 数（含被置空的排除消息），textMessages/retainedMessages 只计筛选后的文本，不是原始全日志。
 
 ### 文件、取消与状态
 
 默认 `<源cwd>/d-trash-distill/<UTC-date>-<shortid>-distill.md`，distillDir 可配绝对目录；缺 cwd 或默认路径不可用时按下方 2026-12-03 修订回退。重名 UUID，wx 排他，目录0700/文件0600（Windows 不承诺等价ACL）。发送/LLM 前检查最近现存父目录 canonical/目录类型/protectedHome 外，返回后任何 mkdir 前重验，创建后验最终目录。不是防任意并发父目录替换的原子事务。部分文件失败仅尽力清理本次文件，不猜删目录；崩溃/清理失败可留残缺但不返回成功。
 
-同 session 沿用 forSession 顺序并增加即时去重，不同 session 并行。长时间生成不计入全局写屏障的等待集合；listTrash 可对账、其它会话可写。正常 mutation 仍计入全局屏障；生成中同 session 的写入/清理即时拒绝，卸载额外等待全部已接纳任务，再关闭 domain。拒绝待清理项。五分钟超时或 Host 卸载 abort 等待并移除监听；不 cancel/销毁共享 agent、不清其 inbox。迟到回答可能仍追加到源会话，但绝不写文件/收进。已发送问答及宿主正常生命周期不回滚，失败用户可另选直接收进。每次显式重试新 UUID，仍活跃或有待处理输入时拒绝。resolver 无 signal，停止等待后仍可能完成宿主加载；文件/审计 I/O 无硬超时。除追加问答外不改 marker/归档/工作区归属。
+同 session 沿用 forSession 顺序并增加即时去重，不同 session 并行。长时间生成不计入全局写屏障的等待集合；listTrash 可对账、其它会话可写。正常 mutation 仍计入全局屏障；生成中同 session 的写入/清理即时拒绝，卸载额外等待全部已接纳任务，再关闭 domain。拒绝待清理项。五分钟超时或 Host 卸载 abort 等待并移除监听；不 cancel/销毁共享 agent、不清其 inbox。迟到回答可能仍追加到源会话，但绝不写文件/收进。已发送问答及宿主正常生命周期不回滚，失败用户可另选直接收进。每次显式重试重新检查门禁，空闲时新 UUID，仍活跃/有待处理输入时不发问而转只读 LLM。resolver 无 signal，停止等待后仍可能完成宿主加载；文件/审计 I/O 无硬超时。除追加问答外不改 marker/归档/工作区归属。
 
 错误含 sessionId、stage 与 mode；gate/read/path 在选路径前可无 mode。完成审计 reason=session|llm；失败记录实际阶段化 message 与 cause，带标签正文/结构化 body 字段的回显先规范化；第三方原错仍返回 Client，不主动记录转录/摘要正文或任意响应字段/堆栈。日志 best effort。保存失败无自动收进；保存成功后收进失败保留文件。
 
@@ -408,7 +410,7 @@ npm test 覆盖本轮识别、活跃、超时/卸载、空/推理/工具/无可�
 <a id="p53-manual-acceptance"></a>
 ### 后续真机验收（未执行）
 
-用户重启后，在自建无价值会话写一个可复用结论，等空闲再选择提炼并收进：确认会话追加一条请求和回答，回执来源为会话内问答，Markdown Mode=session、Request ID 对应新请求且正文只含该轮回答，成功保存后才收进。另测活跃拒绝、失败可直接收进、重复提炼与回执路径。LLM mode 只在 resolve 失败时出现，显示筛选统计。真实模型质量、live agent 端到端、GUI 与 Windows 专属复验仍未完成；兼容声明不扩大。
+用户重启后，在自建无价值会话写一个可复用结论，等空闲再选择提炼并收进：确认会话追加一条请求和回答，回执来源为会话内问答，Markdown Mode=session、Request ID 对应新请求且正文只含该轮回答，成功保存后才收进。另测活跃/pending 与持续 IM 类输入自动 LLM、失败可直接收进、重复提炼与回执路径。LLM mode 在 resolve 失败或明确 busy/并发时出现，显示筛选统计，文件不含提炼提问/污染片段；空/工具/模型错误不兜底。真实模型质量、live agent 端到端、GUI 与 Windows 专属复验仍未完成；兼容声明不扩大。
 
 ## 可追溯审计（2026-12-02）
 
@@ -421,7 +423,7 @@ npm test 覆盖本轮识别、活跃、超时/卸载、空/推理/工具/无可�
 
 点击提炼同步登记共享 DistillTasks 任务并收起确认框/菜单；任务由 Client 插件持有，行或面板卸载不影响已接纳任务。state=distilling→moving→completed 或 failed，按 sessionId 去重，跨会话并行，不设置面板全局 pending。进度/错误/重试与直接收进独立于 trashStore，列表重载不清任务。生成成功返回真实路径后才调用既有 Host trashSession；失败不收进。已保存而收进失败时保留 result，重试只重做收进。完整 Client 卸载停止后续编排，不对共享源 Agent 调 cancel；重载后不会恢复内存任务或自动补收进。
 
-Host 保留 per-sessionId 队列，distilling 集合在等待队列前登记；重复请求 gate 审计并即时拒绝。生成 Promise 不加入写屏障 writes，避免 listTrash 的 exclusive 反过来阻塞其它会话；同会话 mutation/purge 拒绝，原 purge/empty 平台与凭据流程不变。Host 卸载先 abort，再等待全部 sessions，最后关闭 domain。gate/read/path/resolve/turn/write/llm 分支沿用 DistillError；turn 子阶段 admission/sequence/subscribe/send/bind/completion/summary/wait/cleanup 均有具体原因。回调异常接回 Promise，首个污染原因不会被通用 end 原因覆盖；turn/end error 的结构化 message/code/status 与 aborted 的取消原因也保留到 cause；blocked/forked/max-tokens/interrupted 分支分别可辨，未知 end kind 规范为 unknown。日志取 message/cause，去重重复包装，丢响应/转录/摘要字段及其文本回显、标签后正文与可识别的 Markdown/转录块（多行诊断原因仍保留）；不复制 stack。未带结构或标签的第三方任意自然语言无法由模式识别证明为正文，集成方仍应传阶段化诊断而非正文。此边界不授权记录正文。
+Host 保留 per-sessionId 队列，distilling 集合在等待队列前登记；重复请求 gate 审计并即时拒绝。生成 Promise 不加入写屏障 writes，避免 listTrash 的 exclusive 反过来阻塞其它会话；同会话 mutation/purge 拒绝，原 purge/empty 平台与凭据流程不变。Host 卸载先 abort，再等待全部 sessions，最后关闭 domain。gate/read/path/resolve/turn/write/llm 分支沿用 DistillError；turn 子阶段 admission/sequence/subscribe/send/bind/completion/summary/wait/cleanup 均有具体原因。回调仅拒绝原错，外层统一包装一次 Turn [phase]:，bind 阶段先归一；首个污染原因不会被通用 end 原因覆盖，但独立记录非并发错误阻止兜底；turn/end error 的结构化 message/code/status 与 aborted 的取消原因也保留到 cause；blocked/forked/max-tokens/interrupted 分支分别可辨，未知 end kind 规范为 unknown。日志取 message/cause，去重重复包装，丢响应/转录/摘要字段及其文本回显、标签后正文与可识别的 Markdown/转录块（多行诊断原因仍保留）；不复制 stack。未带结构或标签的第三方任意自然语言无法由模式识别证明为正文，集成方仍应传阶段化诊断而非正文。此边界不授权记录正文。
 
 listDistillFiles 新增第七个 Remote：扫描配置绝对目录、可经 stat 校验的 persistence.list header.cwd/d-trash-distill，以及 `<stat-derived home>/logs/trash-distill-directories.jsonl` 登记目录。每次成功保存后 best-effort 追加目录（不存摘要、不改变成功结果）；重载后重新验证目录，不信任登记内容。扫描只接受 canonical 目录、protectedHome 外路径、普通非 symlink 的 *-distill.md；用打开句柄只解析本插件 Markdown 元数据头，返回 name/path/generatedAt/sessionId/mode/transcript 统计，不回传正文。列表是磁盘事实，磁盘删除后的刷新会移除该项；同路径去重、按生成时间倒序，配置目录和不同 cwd 可聚合。逐目录/逐文件失败返回 warnings，扫描失败保留 Client 已有结果；较早的刷新结果不能覆盖较新请求。完整路径输入框只读，聚焦全选供系统复制。
 
@@ -439,7 +441,7 @@ listDistillFiles 新增第七个 Remote：扫描配置绝对目录、可经 stat
 
 产物列表额外扫描 stat home 父目录下的回退目录，不依赖当前 cwd 合法或目录登记存在；每个目录仍完整重验，不能据此读 protected home 内产物。成功目录仍 best-effort 登记。无可靠 home 不猜测用户目录。
 
-旧「订阅后任意其它 user/message 都算污染」已废弃：订阅边界外或别的 turn 输入不属于这次回答。发送前读当前 status、nextTurn、nextStep；只在 idle 且 inbox 空时发送。安装版 runtime-types 明确 inbox 是实时待处理队列，本轮未发现应由插件忽略的“陈旧 pending”；不清队列或跳过门禁。已确认安装版 user/message 不带 turn，按 observed turn/start..end 判断归属；有显式 turn 的结构化测试事件按其 turn 过滤。本请求 id 再次通知不算并发，非本请求在当前 turn 才污染。失败原因、mode/阶段及审计保留；UI 显示「请等会话空闲后重试」，重试按钮加粗加边框。点击重试走完整 Host read/path/resolve/admission，不复用污染结果；新 UUID，仍 pending 时拒绝且不发送。
+旧「订阅后任意其它 user/message 都算污染」已废弃：订阅边界外或别的 turn 输入不属于这次回答。发送前读当前 status、nextTurn、nextStep；只在 idle 且 inbox 空时发送。安装版 runtime-types 明确 inbox 是实时待处理队列，本轮未发现应由插件忽略的“陈旧 pending”；不清队列或跳过门禁。已确认安装版 user/message 不带 turn，按 observed turn/start..end 判断归属；有显式 turn 的结构化测试事件按其 turn 过滤。本请求 id 再次通知不算并发，非本请求在当前 turn 才污染。原「busy/并发等空闲重试且不兜底」已废弃：这些条件自动切到已筛选只读 LLM，UI 与产物标记来源。点击重试仍走完整 Host read/path/resolve/admission，不复用污染结果；空闲时新 UUID，仍 pending 时不发送而转只读 LLM，不清 inbox。
 
 ### harness 的真实链路与隔离
 
@@ -453,14 +455,14 @@ Node fs guard 在加载安装包前拒绝临时根外的写入（含沿 symlink 
 
 ### 断言、结果与用户验收
 
-默认九项 PASS：临时 profile/Host 就绪；Client 直接收进且无提炼发送；受保护 cwd 提炼存盘后才自动收进；并发、路径拒绝、空摘要分别失败不收进且无该 session 产物，显式重试成功（并发/空摘要另验证仍 pending 时拒绝且不增发送数）；原生移动保持整个目录 dev/ino、文件清单与 SHA-256；完整 Host/Client 重载后四份产物和 marker/归档保留，去掉目录登记也能发现；源 profile 不变、临时目录清理。检查 workspace 归属、Markdown ID/title/time/mode/source/provider/model/transcript/request ID、审计失败原因、保存→收进顺序和移动阶段 gate→locked→recheck→intent→moved-to-trash→unlocked→detach→unarchive→marker→removed→projection→complete。缺 Electron/profile、非 macOS、超时、任何断言失败都非零退出，不记 SKIP 为通过。
+当前默认十项 PASS：临时 profile/Host 就绪；Client 直接收进且无提炼发送；受保护 cwd 提炼存盘后才自动收进；持续三条并发输入且 pending 仍在时自动 LLM 成功，真实 JSONL 中有提炼提问/外部输入但 LLM 输入和产物排除，Client/完成审计明示 llm；busy admission 自动 LLM 且零发送；路径拒绝、空摘要失败不收进且无该 session 产物，显式重试成功；原生移动保持整个目录 dev/ino、文件清单与 SHA-256；完整 Host/Client 重载后五份产物和 marker/归档保留，去掉目录登记也能发现；源 profile 不变、临时目录清理。检查 workspace 归属、Markdown ID/title/time/mode/source/provider/model/transcript/request ID、审计失败原因、保存→收进顺序和移动阶段 gate→locked→recheck→intent→moved-to-trash→unlocked→detach→unarchive→marker→removed→projection→complete。缺 Electron/profile、非 macOS、超时、任何断言失败都非零退出，不记 SKIP 为通过。
 
-本轮 build、npm test、安装版 rc.5 test:discovery、test:real、pack dry-run 与分发清单断言均通过；执行明细及 JSON 路径见本地 CODEX_E2E.md。仍只验证安装版 rc.5，不扩大 rc.2/rc.5 的声明边界。
+既有 harness 证据见本地 CODEX_E2E.md；本轮并发修订的 build、npm test、安装版 rc.5 test:discovery、test:real、pack dry-run 执行明细及 JSON 路径见本地 CODEX_CONCURRENT_FIX.md。仍只验证安装版 rc.5，不扩大 rc.2/rc.5 的声明边界。
 
 用户验收只需：
 
 1. 查看 JSON 的 passed/cleaned 与逐项 PASS，确认无需安装或真实会话清理。
-2. 在已获授权的无价值测试会话确认忙碌/并发失败提示易懂、重试按钮醒目，空闲后一键重试可用。
+2. 在已获授权的无价值测试会话确认忙碌/持续并发自动改用 LLM，来源与统计可见；非并发失败仍可显式重试/直接收进。
 3. 确认产物完整路径可选中复制、重载后仍能看见文件。真实模型内容质量只在另行选择 --real-model 后评估。
 
 `--real-model` 必须显式提供 DSH_E2E_MODEL_URL/MODEL/MODEL_API_KEY，缺值明确失败；通过安装版 LlmRuntime 与自定义 adapter 调用兼容 chat/completions 的端点，只发送合成数据，不读取真实 profile 凭据。默认未调用模型，本轮未执行此可选模式。真实 live Agent loop、真实 GUI 视觉、系统废纸篓展示/Put Back、网络载体与 Windows 原生验收仍未完成；这套自动化不冒充它们。
