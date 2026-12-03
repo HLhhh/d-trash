@@ -29,7 +29,7 @@ marker 包含 `trashedAt`，schema 保留可选 `workspaceId`、`titleSnapshot`�
 正常收进不写这两个可选字段；工作区显示由 Client 的当前 Workspace 快照派生。
 原生归档不会反向写 marker。
 
-同一 session 的完整操作及补偿串行；`listTrash/emptyTrash` 的全局边界等待此前任务，
+同一 session 的操作及补偿串行；`listTrash/emptyTrash` 的全局边界等待此前插件写操作（不等待长时间提炼生成；生成中同 session 的写入/清理拒绝），
 并阻止后来的插件写入越过。这个锁只协调 TrashService，不能锁住原生写入。
 收进写后校验之后再发生的原生取消归档仍通过后续读取清理。
 
@@ -219,7 +219,7 @@ Client 先 `await ctx.remote.$mount(contribution)`，再 `ctx.get('remote.trash'
 不要在挂载前 inject 自己的 `remote.trash`（会等不到 apply），也不要通过未声明的
 `ctx.remote.trash` 属性访问（Cordis 会拒绝）。生成方法直接调用采用位置参数，如
 `trash.trashSession(sessionId)`；Gateway 再编码为 wire `args: { sessionId }`。
-六个方法返回 `RemoteResult<T>`，UI 显式检查 `ok`。
+七个方法返回 `RemoteResult<T>`，UI 显式检查 `ok`。
 
 菜单、hover 与所有面板共用 `trashStore` 和同一写入层：发起时登记递增序号，
 响应在 Client 包装为携带原票据的结果。每 session 的最新序号与 empty 的全局边界共同判旧；
@@ -305,7 +305,7 @@ POSIX 的 inode 锁随 rename 移动，Windows 的路径名锁留在原路径；
 但对各平台 backend 写者的排他协议相同，不宣称跨进程维护事务。
 
 Windows rename 对 EBUSY/EPERM/EACCES/ENOTEMPTY 最多 5 次，每次重试重新验证 stat、dev/ino、
-canonical path、租约与归档+marker 门禁；macOS 排他移动不覆盖目标，Windows 系统分配目标；不跨卷复制。系统移动有界重试，旧暂存凭据复核身份后也只移动；
+canonical path、租约与归档+marker 门禁；macOS 排他移动不覆盖目标；Windows 当前在只读预检后拒绝，不分配系统目标；不跨卷复制。系统移动有界重试，旧暂存凭据复核身份后也只移动；
 耗尽重试保留 intent/deleting，供下次 purge/empty 恢复。Windows 使用 realpath/lstat 与非零 ino 验证，
 不依赖 O_NOFOLLOW 支持；POSIX 继续使用 O_NOFOLLOW。盘符/路径大小写可比对，junction/symlink 仍拒绝。
 
@@ -373,15 +373,17 @@ Windows（当前版本的预期是安全拒绝；尚未执行）：
 回传 OS/CPU、Node/Electron/DSH 版本、退出码、系统回收站可见性/还原结果、是否出现授权/UI、审计阶段与原因即可；不回传会话正文。不要把仅 SKIP 的 discovery 或历史 GUI 验收写成 5.2 真机通过。
 
 
-## 提炼（第 5 期修订，2026-12-02 会话内问答）
+## 提炼（第 5 期修订，2026-12-02 会话内问答，含 12-03 并发兜底）
 
-菜单/hover 的「收进回收站」先询问「提炼并收进 / 直接收进 / 取消」，明确提炼会向源会话追加一轮问答。直接收进不 resolve/send/LLM。面板无新建提炼任务的按钮或 agent 选择器；后台任务失败可重试/直接收进。distillSession 只保存文件，Client 成功后调既有 trashSession；二者非原子，后者失败保留文件与路径回执。
+菜单/hover 的「收进回收站」先询问「提炼并收进 / 直接收进 / 取消」，明确提炼可能向源会话追加一轮问答，也可能自动使用只读 LLM 摘要。直接收进不 resolve/send/LLM。面板无新建提炼任务的按钮或 agent 选择器；后台任务失败可重试/直接收进。distillSession 只保存文件，Client 成功后调既有 trashSession；二者非原子，后者失败保留文件与路径回执。
 
 ### 契约与轮次识别
 
 无 runtime Inspect 工具，按 dsh-doc 只读核对安装版 DSH **0.2.2-rc.5 / Electron 44.7.0 / Node 24.21.0** ASAR 源码。`dsh-api-session-controller/src/index.ts` 的 resolveAgent 返回 `{agent}|{error}`；`dsh-agent/src/runtime-types.ts` 的 send 为 `(UserMessage,InboxTarget,wakeup):void`，status 为 idle|running，inbox 为 nextTurn/nextStep；`dsh-session/src/types.ts` 的 assistant/message 有 turn/step/message/interrupted，turn/end 有 turn/reason。`whenIdle()` 不标识一轮完成，故不用它取结果，也不新增 deprecated snapshotEvents 同步读取。
 
 `src/distill-turn.ts` 在空闲且无待处理输入时，以同步区间记录 session.seq、注册 agent.ctx session/event，再发送带随机 request UUID 的 user message（next-turn,true）。观察 boundary 后的 turn/start，以我们 user/message.id 绑定该轮；只取这个消息之后同 turn 的 assistant/message text block，等待同 turn/end completed。其它会话、旧序号/turn、后续 turn 的 assistant 均不参与。仅非本请求且属于当前 turn 的 user/message 视为并发污染；安装版事件不含 turn 字段时用 turn/start..end 区间识别，详见下方修订。仅推理、空文本、工具块/事件、模型错误、其它非 completed、明确 NO_REUSABLE_CONTENT/中英文无可复用声明均失败；无产物、不收进。同轮并发输入、assistant interrupted 或 turn/end interrupted 自动改走只读 LLM，混合工具/模型等失败仍不兜底。成功 Markdown 记录 request UUID，便于区分重复提炼。
+
+当前没有 compaction 调用、独立 preset 任务或按次 agent 选择器；原方案沿革与原因见 [PLAN 偏差索引](../PLAN.md#deviation-index)。当前 prompt 统一输出任务、附依据的经验/结论、坑与未决问题，未保留原经验/操作记录/skill/新需求四类 type/body 协议，不自动安装 skill。用户此前的 token/质量反馈是重做原因，不代表当前已通过真实模型改善验收。
 
 主路径 mode=session，transcript=null：模型使用该会话当前完整上下文（仍受宿主自身窗口/历史压缩影响），不重建转录、不自造统计。固定指令要求简述任务、可复用结论及对话依据、坑与未决问题，禁止工具/编造；不改变源模型/策略或接管工具执行器。模型仍可能违背提示调用工具；这时拒绝产物，不能声称工具不会执行。
 
