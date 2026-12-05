@@ -740,3 +740,50 @@ build、test、清除 DSH_PROFILE_DIR 的安装版 rc.5 test:discovery、test:re
 ### 明确不做什么与剩余边界
 
 不改 DSH 核心/真实 profile、不 install_bundle、不操作真实会话/真实系统回收站，不动 5.1/5.2、包身份/版本/domain；无发布/推送。只读兜底基于已持久化前缀，可能舍弃并发期间的有效新内容；既有宿主压缩可使早期内容不可见。默认确定性 sender/adapter 与 Electron Node 模式不证明真实模型质量、live Agent loop、GUI、网络恢复或 Windows 原生验收。路径检查仍非跨进程原子事务。
+
+## 第 6 期：core / adapters 分层重构 — 方案（2026-12-05，用户确认）
+
+### 目标（用户确认）
+
+把 `TrashService` 这个「上帝类」拆成 **core（领域核心）+ 各端 adapter**，仿客户端/服务端分层：
+
+- 目的：**插件内部整洁分层**（不做成独立可复用库，不出 `d-trash` 包）。
+- core 的依赖边界：**不 import DSH 集成**（`TypertRemoteService`、`@Remote`、`storageDomain`、`workspaceRegistry`、`sessionPersistence`、`client`），但**保留 `dsh-session` / `dsh-llm` 的类型**（领域模型本就用它们的类型）。
+
+### 目标结构
+
+```
+src/
+  core/                  # 领域核心：不依赖 DSH 集成，只依赖端口接口 + dsh 类型
+    trash-core.ts        # 回收站状态机：marker∩archived、deferred、purge intent、
+                         #   empty 汇总、removed 通知、forSession/exclusive 串行
+    ports.ts             # 端口接口：TrashTable / ArchiveRegistry / SessionLocator /
+                         #   SystemTrash / WriteLease / RemovalEmitter / OperationLogSink / HomeResolver
+    purge.ts             # SessionPurger（由根移入）
+    distill.ts / distill-turn.ts / distill-transcript.ts / distill-files.ts
+    operation-log.ts
+    types.ts
+  adapters/
+    dsh-host.ts          # TrashService extends TypertRemoteService：实现 ports、@Remote 入口，薄层
+    dsh-client.ts        # 现有 client.ts（slot/UI）
+    dsh-bridges.ts       # 现有 distill-host.ts（sessionReader/llmService/transcriptReader/…）
+    os/                  # system-trash.ts / write-lease.ts / fs-retry.ts
+    client/              # client-store.ts / workspace-sync.ts / client-copy.ts / distill-tasks.ts
+```
+
+### 做法与边界
+
+- `TrashService` 只保留「DSH 接线 + `@Remote` 方法签名」，把领域逻辑全部委托给 `TrashCore`；`TrashCore` 通过 `ports.ts` 的接口访问 marker 表、归档、会话定位、系统回收站、锁、removed 通知与操作日志。
+- 公共入口与包身份不变：`src/index.ts` 仍 `export default class TrashService` + `Config`；`dist/` 布局、`package.json` 的 `files`/`exports`、Typert 生成、Client 打包脚本保持兼容。
+- **不改行为**：这是纯结构性重构；marker∩archived、purge intent、deferred、removed、empty 汇总、提炼（源问答/LLM 兜底/转录筛选/产物）、5.1 sessionId、5.2 系统回收站 全部语义不变。
+- 103 组提炼回归 + 其余套件 + `npm run test:real`（10 项 E2E）+ discovery + pack 必须全绿；任何行为变化都视为失败。
+
+### 验收
+
+- `grep` 证明 `src/core/*` 不 `import` 任何 `@deepseek-ai/dsh-*` 集成（`dsh-session/types`、`dsh-llm` 类型等允许）。
+- `TrashService` 瘦身：只有 DSH 接线 + Remote 签名 + 委托；领域逻辑在 `TrashCore`。
+- build / test / discovery / test:real / pack 全绿；包名、id、domain version、版本、公共 exports 不变。
+
+### 明确不做
+
+- 不抽成独立 npm 库/多仓库；不引入新的运行时依赖；不改变任何领域语义、Remote 数量、存储 schema 或 UI；不追求 core 完全零 DSH 类型依赖（用户确认保留类型）。
