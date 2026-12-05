@@ -4,14 +4,14 @@ import assert from 'node:assert/strict'
 import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fixture } from './phase4-fixture.mjs'
-import { NativeSystemTrash } from '../dist/system-trash.js'
+import { NativeSystemTrash } from '../dist/adapters/os/system-trash.js'
 import { Config } from '../dist/index.js'
-import { trashStore } from '../dist/client-store.js'
-import { copy } from '../dist/client-copy.js'
-import { sessionReader } from '../dist/distill-host.js'
+import { trashStore } from '../dist/adapters/client/client-store.js'
+import { copy } from '../dist/adapters/client/client-copy.js'
+import { sessionReader } from '../dist/adapters/dsh-bridges.js'
 import { validatePack } from './audit-pack.mjs'
 import { readFileSync } from 'node:fs'
-import { SessionDistiller } from '../dist/distill.js'
+import { SessionDistiller } from '../dist/core/distill.js'
 
 let count = 0
 async function test(id, run) {
@@ -85,8 +85,8 @@ await test('distill-audit-privacy', async () => {
     await f.create()
     const secret = 'SYNTHETIC_MODEL_CREDENTIAL_AND_TRANSCRIPT'
     const error = Error(`send failed; transcript: ${secret}`)
-    f.trash.distiller.read = async id => ({ id, title: 'Synthetic', createdAt: 1, cwd: f.home })
-    f.trash.distiller.resolveAgent = async id => ({ agent: { ...syntheticAgent(id), send() { throw error } } })
+    f.trash.core.distiller.read = async id => ({ id, title: 'Synthetic', createdAt: 1, cwd: f.home })
+    f.trash.core.distiller.resolveAgent = async id => ({ agent: { ...syntheticAgent(id), send() { throw error } } })
     await assert.rejects(f.trash.distillSession('a'), failure => failure.stage === 'turn' && failure.cause.cause === error)
     const audit = readFileSync(join(f.home, 'logs', 'trash.log'), 'utf8')
     assert.doesNotMatch(audit, new RegExp(secret), 'untrusted provider errors must not serialize transcript/credentials into audit')
@@ -158,7 +158,7 @@ await test('legacy-evidence', async () => {
     const staging = join(f.home, 'sessions.trash-purge-staging'); await mkdir(staging)
     const target = join(staging, 'a-legacy'), retained = join(f.home, 'retained-source')
     await rename(source, retained)
-    const table = (await f.trash.domain()).table('trash')
+    const table = (await f.trash.core.domain()).table('trash')
     const intent = { source, target, dev: String(identity.dev), ino: String(identity.ino), deleting: false, logsDeleted: false }
     await table.put('a', { trashedAt: 1, purge: intent })
     let removed = 0; f.ctx.on('api-session/removed', () => removed++)

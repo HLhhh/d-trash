@@ -10,10 +10,11 @@ DSH 插件 bundle：给会话加「收进回收站」动作，把历史对话收
 ## 技术约定
 
 - **TypeScript**（`strict`、ESM、JSON module），`src/` → `dist/`；`npm run build` / `pnpm build` = `tsc` → Typert 生成 → Client 内联打包。
-- **Host**：`src/index.ts`，面向对象——`export default class TrashService`（service class），领域对象用 `interface`/`enum` 建模。
-- **Client**：`src/client.ts`，**React 函数组件 + hooks**（DSH 惯例），经 `window.__ModuleLoader__.load` 惰性工厂注册 slot。
+- **Host**：`src/adapters/dsh-host.ts` 的 `TrashService` 保留 Typert/Config/inject/Remote 接线，`src/index.ts` 只再导出公共入口；普通类 `src/core/trash-core.ts` 经 `src/core/ports.ts` 访问外部能力，不依赖 DSH 集成或 adapters。领域对象用 `interface`/`enum` 建模。
+- **Client**：`src/adapters/dsh-client.ts`，**React 函数组件 + hooks**（DSH 惯例），经 `window.__ModuleLoader__.load` 惰性工厂注册 slot。
+- OS 实现在 `src/adapters/os/`，Client 辅助模块在 `src/adapters/client/`；提炼与日志领域实现、公共 wire 类型在 `src/core/`，`src/types.ts` 兼容再导出。
 - DSH 服务经 `inject` / `ctx.get` 声明；不 `require` DSH 内部 Client 包，不写 DOM 到 `document.body`，样式用 `--dsw-alias-*` theme token，文案走 `locale`。
-- UI 文案以 `locale/en.json`、`locale/zh.json` 为唯一源，`src/client-copy.ts` 只复用字典/推导类型；不要另写一份文案。当前隔离 API/build/test 兼容边界为 DSH `0.2.2-rc.2` / `0.2.2-rc.5`，安装版 discovery 为 rc.5；第 4 期 Windows GUI 删除流程已由维护者真机验证（2026-11-25），这不是 5.2 系统回收站真机验收，Windows 专属原生回归用例尚未在 Windows 上运行。
+- UI 文案以 `locale/en.json`、`locale/zh.json` 为唯一源，`src/adapters/client/client-copy.ts` 只复用字典/推导类型；不要另写一份文案。当前隔离 API/build/test 兼容边界为 DSH `0.2.2-rc.2` / `0.2.2-rc.5`，安装版 discovery 为 rc.5；第 4 期 Windows GUI 删除流程已由维护者真机验证（2026-11-25），这不是 5.2 系统回收站真机验收，Windows 专属原生回归用例尚未在 Windows 上运行。
 - 涉及 DSH 的 API 事实，先 runtime inspect（`cordis_inspect_query`）或读 `dsh-doc` 技能，不凭记忆。
 
 ## 领域不变量（改代码前必读）

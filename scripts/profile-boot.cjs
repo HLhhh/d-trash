@@ -189,8 +189,8 @@ async function main() {
   assert.equal(ctx.get('compaction'), undefined)
   const realLlm = ctx.get('llm')
   assert.equal(typeof realLlm.stream, 'function')
-  const { llmService } = await import('../dist/distill-host.js')
-  const { SessionDistiller } = await import('../dist/distill.js')
+  const { llmService } = await import('../dist/adapters/dsh-bridges.js')
+  const { SessionDistiller } = await import('../dist/core/distill.js')
   const { AgentDefaultModelConfig } = installed('@deepseek-ai/dsh-agent-default-model')
   // Real selection implementation with synthetic volatile config: no real
   // provider/model settings or credentials are used, and no save is called.

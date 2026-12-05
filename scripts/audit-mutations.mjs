@@ -49,16 +49,23 @@ const cases = [
   ['M40', 'distill-host', 'handle.header, handle.inheritedEventCount', 'handle.header', 'distill'],
   ['M41', 'distill-turn', 'event.seq < boundary', 'false', 'distill'],
   ['M42', 'distill-turn', "data.turn === turn && event.type === 'assistant/message'", "event.type === 'assistant/message'", 'distill'],
-  ['M30', 'index', "Schema.string().default('')", "Schema.any().default('')", 'audit', 'config'],
+  ['M30', 'dsh-host', "Schema.string().default('')", "Schema.any().default('')", 'audit', 'config'],
 ]
 assert.ok(process.env.TRASH_PACK_INVENTORY, 'First capture npm pack --dry-run --json into TRASH_PACK_INVENTORY')
-const target = name => join(temporary, ({ plan: 'PLAN.md', detail: 'docs/DETAIL.md', 'changelog-zh': 'CHANGELOG_zh.md', 'audit-pack': 'scripts/audit-pack.mjs' })[name] ?? `dist/${name}.js`)
+const implementationPaths = {
+  index: 'core/trash-core', purge: 'core/purge',
+  'system-trash': 'adapters/os/system-trash', 'operation-log': 'core/operation-log',
+  'distill-host': 'adapters/dsh-bridges', distill: 'core/distill',
+  'distill-turn': 'core/distill-turn', 'client-store': 'adapters/client/client-store',
+  'client-copy': 'adapters/client/client-copy', 'dsh-host': 'adapters/dsh-host',
+}
+const target = name => join(temporary, ({ plan: 'PLAN.md', detail: 'docs/DETAIL.md', 'changelog-zh': 'CHANGELOG_zh.md', 'audit-pack': 'scripts/audit-pack.mjs' })[name] ?? `dist/${implementationPaths[name] ?? name}.js`)
 const evidence = []
 try {
   for (const file of ['src', 'dist', 'scripts', 'locale', 'docs', 'package.json', 'package-lock.json', 'tsconfig.json', 'PLAN.md', 'TESTPLAN.md', 'AGENTS.md', 'README.md', 'README_zh.md', 'CHANGELOG.md', 'CHANGELOG_zh.md', 'LICENSE']) cpSync(join(root, file), join(temporary, file), { recursive: true })
   symlinkSync(join(root, 'node_modules'), join(temporary, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
   // Restore all dist bytes before each mutant; source/checkout never changes.
-  const snapshots = new Map(['index','purge','system-trash','operation-log','distill-host','distill','distill-turn','client-store','client-copy','client','audit-pack','plan','detail','changelog-zh'].map(name => [name, readFileSync(target(name), 'utf8')]))
+  const snapshots = new Map(['dsh-host','index','purge','system-trash','operation-log','distill-host','distill','distill-turn','client-store','client-copy','client','audit-pack','plan','detail','changelog-zh'].map(name => [name, readFileSync(target(name), 'utf8')]))
   if (!process.env.TRASH_MUTANT) {
     const baseline = spawnSync(process.execPath, ['scripts/smoke.mjs'], { cwd: temporary, encoding: 'utf8', timeout: 60000,
       env: process.env, maxBuffer: 4 * 1024 * 1024 })

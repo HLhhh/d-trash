@@ -5,13 +5,13 @@ import { mkdtemp, realpath, mkdir, readFile, writeFile, rm, readdir, rename, sym
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import TrashService, { Config } from '../dist/index.js'
-import { sessionServices, sessionReader, llmService, transcriptReader } from '../dist/distill-host.js'
-import { compressTranscript, DISTILL_PROMPT } from '../dist/distill-transcript.js'
+import { sessionServices, sessionReader, llmService, transcriptReader } from '../dist/adapters/dsh-bridges.js'
+import { compressTranscript, DISTILL_PROMPT } from '../dist/core/distill-transcript.js'
 import { Session } from '@deepseek-ai/dsh-session'
 import { syntheticAgent } from './distill-agent.mjs'
-import { copy } from '../dist/client-copy.js'
-import { SessionDistiller } from '../dist/distill.js'
-import { TURN_PROMPT } from '../dist/distill-turn.js'
+import { copy } from '../dist/adapters/client/client-copy.js'
+import { SessionDistiller } from '../dist/core/distill.js'
+import { TURN_PROMPT } from '../dist/core/distill-turn.js'
 
 const model = { currentSelection() { assert.equal(this, model); return { provider: 'synthetic', model: 'test', reasoningEffort: 'low' } } }
 let count = 0
@@ -53,7 +53,7 @@ async function fixture(options = {}) {
   }
   const trash = new TrashService(ctx, { distillDir: options.directory?.(root) ?? '' }, deps)
   // Exercise Host audit of session errors when no auxiliary LLM is configured.
-  if (options.turnOnly) trash.distiller = new SessionDistiller(deps.reader, deps.resolveAgent, '', options.timeoutMs)
+  if (options.turnOnly) trash.core.distiller = new SessionDistiller(deps.reader, deps.resolveAgent, '', options.timeoutMs)
   const checkReadonly = async () => {
     assert.deepEqual(await hashes(), beforeHash)
     assert.deepEqual([...members], ['a', 'b'])
@@ -403,7 +403,7 @@ for (const variant of ['timeout', 'unload']) await test(`audit turn wait ${varia
   } finally { hold.resolve(); clearInterval(keep); await f.close() }
 })
 
-const { DistillFilesCatalog } = await import('../dist/distill-files.js')
+const { DistillFilesCatalog } = await import('../dist/core/distill-files.js')
 await test('disk artifacts aggregate different cwd directories, survive catalog/Client restart and source removal, and reflect disk deletion', async () => {
   const f = await fixture({ reader: async (id, signal, source) => {
     const value = source(id)
@@ -504,7 +504,7 @@ await test('Host discovers legacy disk artifacts from validated persistence head
   try {
     const result = await f.trash.distillSession('a')
     await rm(join(f.home, 'logs', 'trash-distill-directories.jsonl'))
-    f.trash.distillFiles.directories.clear()
+    f.trash.core.distillFiles.directories.clear()
     const files = await f.trash.listDistillFiles()
     assert.deepEqual(files.files.map(file => file.path), [result.path]); assert.deepEqual(files.warnings, [])
     assert.equal(f.agents.get('a').sent.length, 1); assert.equal(f.medium.size, 0)
@@ -517,7 +517,7 @@ await test('protected cwd fallback is discoverable without registry and invalid 
     try {
       const result = await f.trash.distillSession('a')
       assert.ok(result.path.startsWith(join(f.root, 'd-trash-distill')))
-      await rm(join(f.home, 'logs', 'trash-distill-directories.jsonl')); f.trash.distillFiles.directories.clear()
+      await rm(join(f.home, 'logs', 'trash-distill-directories.jsonl')); f.trash.core.distillFiles.directories.clear()
       assert.ok((await f.trash.listDistillFiles()).files.some(file => file.path === result.path))
       await f.checkReadonly()
     } finally { await f.close() }

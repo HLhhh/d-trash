@@ -1,12 +1,9 @@
 import type { BigIntStats } from 'node:fs'
 import { lstat, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { NativeSystemTrash, type SystemTrash } from './system-trash.js'
-import { acquireWriteLease, type WriteLease } from './write-lease.js'
+import type { SystemTrash, WriteLease, AcquireWriteLease, FileSystemPolicy, SessionSnapshot, SessionHomeResolver } from './ports.js'
 import { TrashErrorCode, SESSION_LOCK_BUSY_PREFIX } from './types.js'
-import { retrySharing, isCanonicalPath } from './fs-retry.js'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
 
 /** Durable intent stays with the marker until all required record cleanup commits. */
 export interface MoveIntent {
@@ -55,10 +52,11 @@ const same = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev && a.i
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 
 /** JSONL maintenance. Never creates/truncates/unlinks a live POSIX lock file. */
-export class SessionPurger {
-  constructor(private readonly observe: (id: SessionId) => Promise<SessionPersistenceSnapshot | undefined>,
+export class SessionPurger implements SessionHomeResolver {
+  constructor(private readonly observe: (id: SessionId) => Promise<SessionSnapshot | undefined>,
     private readonly report: (id: SessionId, stage: string) => Promise<void> = async () => {},
-    private readonly systemTrash: SystemTrash = new NativeSystemTrash()) {}
+    private readonly systemTrash: SystemTrash,
+    private readonly acquireWriteLease: AcquireWriteLease, private readonly fileSystem: FileSystemPolicy) {}
 
   /** Shared authority for operation logs; no environment-variable fallback. */
   async home(id: SessionId): Promise<string> {
@@ -80,8 +78,8 @@ export class SessionPurger {
       || parts.length !== 2 || parts.some(part => !part || part === '..' || part.startsWith('.'))) {
       throw new Error('Session path is outside sessions root or has an unsafe directory identity')
     }
-    if (!await isCanonicalPath(home)) throw new Error('DSH home must not be a symlink')
-    if (!await isCanonicalPath(root)) throw new Error('Sessions root must not be a symlink')
+    if (!await this.fileSystem.isCanonicalPath(home)) throw new Error('DSH home must not be a symlink')
+    if (!await this.fileSystem.isCanonicalPath(root)) throw new Error('Sessions root must not be a symlink')
     // JSONL discovery treats every root child directory (including dot dirs) as
     // a project, then every project child directory as a session. Keep renamed
     // sessions outside that tree, including while recovering from a crash.
@@ -99,7 +97,7 @@ export class SessionPurger {
     const source = dirname(log)
     const roots = await this.roots(source)
     if (!(await lstat(dirname(source))).isDirectory()) throw new Error('Session project must not be a symlink')
-    if (!await isCanonicalPath(source) || !await isCanonicalPath(log)) {
+    if (!await this.fileSystem.isCanonicalPath(source) || !await this.fileSystem.isCanonicalPath(log)) {
       throw new Error('Session path is outside sessions root or has an unsafe directory identity')
     }
     const identity = await lstat(source, { bigint: true })
@@ -123,7 +121,7 @@ export class SessionPurger {
       stage = 'lock'
       let acquired: WriteLease | undefined
       try {
-        const lease = acquired = await acquireWriteLease(before.source)
+        const lease = acquired = await this.acquireWriteLease(before.source)
         await this.report(id, 'locked')
         stage = 'recheck'
         await lease.verify()
@@ -139,7 +137,7 @@ export class SessionPurger {
         await save(intent)
         await this.report(id, 'intent')
         stage = 'moved-to-trash'
-        await retrySharing(() => this.systemTrash.move(before.source, before.identity, async () => {
+        await this.fileSystem.retrySharing(() => this.systemTrash.move(before.source, before.identity, async () => {
           stage = 'recheck'
           const final = await this.locate(id)
           if (!final || final.source !== before.source || final.log !== before.log || !same(final.identity, before.identity)
@@ -182,7 +180,7 @@ export class SessionPurger {
     if (!('target' in intent)) {
       if (intent.moving !== true) throw new Error('Unsafe persisted move intent')
       if (source) {
-        if (!source.isDirectory() || !await isCanonicalPath(intent.source)
+        if (!source.isDirectory() || !await this.fileSystem.isCanonicalPath(intent.source)
           || String(source.dev) !== intent.dev || String(source.ino) !== intent.ino) throw new Error('Source was replaced during move')
         return { status: 'unmoved', home }
       }
@@ -193,7 +191,7 @@ export class SessionPurger {
       || !basename(intent.target).startsWith(`${encodeURIComponent(id)}-`)) throw new Error('Unsafe persisted purge intent')
     const target = await lstat(intent.target, { bigint: true }).catch(error => { if (missing(error)) return undefined; throw error })
     if (source) {
-      if (!source.isDirectory() || !await isCanonicalPath(intent.source) || target
+      if (!source.isDirectory() || !await this.fileSystem.isCanonicalPath(intent.source) || target
         || String(source.dev) !== intent.dev || String(source.ino) !== intent.ino) throw new Error('Source was replaced during purge')
       return { status: 'unmoved', home }
     }
@@ -203,21 +201,21 @@ export class SessionPurger {
     }
     const verify = async (): Promise<void> => {
       if (!target.isDirectory() || String(target.dev) !== intent.dev || String(target.ino) !== intent.ino
-        || !await isCanonicalPath(staging) || !await isCanonicalPath(intent.target)
+        || !await this.fileSystem.isCanonicalPath(staging) || !await this.fileSystem.isCanonicalPath(intent.target)
         || !same(target, await lstat(intent.target, { bigint: true }))) throw new Error('Staged directory identity changed')
       await this.assertAbsent(intent.source)
     }
     await verify()
-    const sourceLease = process.platform === 'win32' ? await acquireWriteLease(intent.source) : undefined
+    const sourceLease = process.platform === 'win32' ? await this.acquireWriteLease(intent.source) : undefined
     try {
-      const lease = await acquireWriteLease(intent.target, intent.deleting)
+      const lease = await this.acquireWriteLease(intent.target, intent.deleting)
       try {
         await lease.verify()
         await verify()
         intent.moving = true
         await save(intent)
         await this.report(id, 'intent')
-        await retrySharing(() => this.systemTrash.move(intent.target, target, async () => {
+        await this.fileSystem.retrySharing(() => this.systemTrash.move(intent.target, target, async () => {
           await verify()
           await lease.verify()
         }))
@@ -229,11 +227,11 @@ export class SessionPurger {
   }
 
   async clearProjection(id: SessionId, home: string): Promise<void> {
-    if (!isAbsolute(home) || home !== resolve(home) || !await isCanonicalPath(home)) throw new Error('Unsafe projection cache home')
+    if (!isAbsolute(home) || home !== resolve(home) || !await this.fileSystem.isCanonicalPath(home)) throw new Error('Unsafe projection cache home')
     if (!id || /[/\\]/.test(id) || id === '.' || id === '..') throw new Error('Unsafe projection cache key')
     const parent = join(home, 'storages', 'session_projcache', 'sessions')
     try {
-      if (!await isCanonicalPath(parent)) throw new Error('Unsafe projection cache directory')
+      if (!await this.fileSystem.isCanonicalPath(parent)) throw new Error('Unsafe projection cache directory')
       await rm(join(parent, `${id}.json`), { force: true })
     } catch (error) { if (!missing(error)) throw error }
   }

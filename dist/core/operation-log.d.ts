@@ -1,3 +1,4 @@
+import type { HomeResolver, OperationLogSink } from './ports.js';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 export type TrashAction = 'trashSession' | 'restoreSession' | 'removeFromTrash' | 'emptyTrash' | 'startup' | 'recovery' | 'log-rotate' | 'distill';
 export interface OperationRecord {
@@ -11,11 +12,12 @@ export interface OperationRecord {
 export declare const MAX_BYTES: number;
 export declare const KEEP = 3;
 /** Best effort only: neither discovery, I/O, nor the fallback logger may throw. */
-export declare class OperationLog {
+export declare class OperationLog implements OperationLogSink {
     private readonly locateHome;
     private readonly fallback;
+    private readonly isCanonicalPath;
     private home?;
-    constructor(locateHome: (id?: SessionId) => Promise<string>, fallback: (line: string) => void);
+    constructor(locateHome: HomeResolver, fallback: (line: string) => void, isCanonicalPath: (path: string) => Promise<boolean>);
     /** Capture stat's home before a purge can rename/remove its source. */
     prepare(id?: SessionId): Promise<void>;
     private degrade;

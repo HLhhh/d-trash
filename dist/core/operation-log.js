@@ -2,7 +2,6 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, rmdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { isCanonicalPath } from './fs-retry.js';
 // Fixed policy, independent of the Host environment. KEEP counts archives,
 // in addition to the active file. A whole record may overshoot MAX_BYTES.
 export const MAX_BYTES = 4 * 1024 * 1024;
@@ -18,7 +17,7 @@ const describe = (reason) => {
         return 'Unprintable operation error';
     }
 };
-const regular = async (file) => {
+const regular = async (file, isCanonicalPath) => {
     const info = await lstat(file, { bigint: true }).catch(error => {
         if (error.code === 'ENOENT')
             return undefined;
@@ -36,10 +35,12 @@ const rotationRecord = (stage, result, reason) => ({
 export class OperationLog {
     locateHome;
     fallback;
+    isCanonicalPath;
     home;
-    constructor(locateHome, fallback) {
+    constructor(locateHome, fallback, isCanonicalPath) {
         this.locateHome = locateHome;
         this.fallback = fallback;
+        this.isCanonicalPath = isCanonicalPath;
     }
     /** Capture stat's home before a purge can rename/remove its source. */
     async prepare(id) {
@@ -60,13 +61,13 @@ export class OperationLog {
         // Retry only before writing, so a successful append is never duplicated.
         for (let attempt = 0;; attempt++) {
             try {
-                const before = await regular(file);
+                const before = await regular(file, this.isCanonicalPath);
                 const posixFlags = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK;
                 const handle = await open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND
                     | (before ? 0 : constants.O_EXCL) | posixFlags, 0o600);
                 try {
                     const held = await handle.stat({ bigint: true });
-                    const current = await regular(file);
+                    const current = await regular(file, this.isCanonicalPath);
                     if (!held.isFile() || !current || held.ino !== current.ino || held.dev !== current.dev) {
                         const error = new Error('Operation log identity changed');
                         error.code = 'ELOGMOVED';
@@ -92,7 +93,7 @@ export class OperationLog {
         }
     }
     async rotate(file) {
-        const before = await regular(file);
+        const before = await regular(file, this.isCanonicalPath);
         if (!before || before.size <= BigInt(MAX_BYTES))
             return;
         // Only rotation needs this cooperative cross-process guard. Appends may
@@ -115,21 +116,21 @@ export class OperationLog {
                 }
             }
             // A competing rotator may already have replaced the oversized file.
-            const current = await regular(file);
+            const current = await regular(file, this.isCanonicalPath);
             if (!current || current.size <= BigInt(MAX_BYTES))
                 return;
             // Validate ALL archive paths before deleting or renaming anything.
             stage = 'validate';
             for (let i = 1; i <= KEEP; i++)
-                await regular(`${file}.${i}`);
+                await regular(`${file}.${i}`, this.isCanonicalPath);
             stage = `delete:${KEEP}`;
-            const oldest = await regular(`${file}.${KEEP}`);
+            const oldest = await regular(`${file}.${KEEP}`, this.isCanonicalPath);
             if (oldest)
                 await unlink(`${file}.${KEEP}`);
             for (let i = KEEP - 1; i >= 0; i--) {
                 const source = i === 0 ? file : `${file}.${i}`;
                 stage = `rename:${i}->${i + 1}`;
-                if (await regular(source))
+                if (await regular(source, this.isCanonicalPath))
                     await rename(source, `${file}.${i + 1}`);
             }
             stage = 'create:0';
@@ -160,11 +161,11 @@ export class OperationLog {
             const file = join(home, 'logs', 'trash.log');
             const previous = writers.get(file) ?? Promise.resolve();
             const writing = previous.then(async () => {
-                if (!await isCanonicalPath(home))
+                if (!await this.isCanonicalPath(home))
                     throw new Error('Unsafe operation log home');
                 const directory = join(home, 'logs');
                 await mkdir(directory, { recursive: true, mode: 0o700 });
-                if (!await isCanonicalPath(directory) || !(await lstat(directory)).isDirectory()) {
+                if (!await this.isCanonicalPath(directory) || !(await lstat(directory)).isDirectory()) {
                     throw new Error('Unsafe operation log directory');
                 }
                 await this.rotate(file);

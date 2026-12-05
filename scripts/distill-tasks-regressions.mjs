@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { DistillTasks } from '../dist/distill-tasks.js'
+import { DistillTasks } from '../dist/adapters/client/distill-tasks.js'
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const held = new Map(), moves = [], saved = [], failures = new Set(), distills = []
 const store = new DistillTasks(id => { distills.push(id); return new Promise((resolve, reject) => held.set(id, { resolve, reject })) }, async id => {

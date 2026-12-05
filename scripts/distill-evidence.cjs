@@ -7,8 +7,8 @@ module.exports = async (installed, emit) => {
   const { Context } = installed('@deepseek-ai/cordis')
   const { Session } = installed('@deepseek-ai/dsh-session')
   const persistencePlugin = installed('@deepseek-ai/dsh-session-persistence-jsonl')
-  const { sessionReader, sessionServices, transcriptReader, llmService } = await import('../dist/distill-host.js')
-  const { SessionDistiller } = await import('../dist/distill.js')
+  const { sessionReader, sessionServices, transcriptReader, llmService } = await import('../dist/adapters/dsh-bridges.js')
+  const { SessionDistiller } = await import('../dist/core/distill.js')
   const ctx = new Context()
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trash-session-evidence-')))
   let writer
@@ -85,7 +85,7 @@ module.exports = async (installed, emit) => {
       assert.deepEqual(fs.readFileSync(snapshot.location.path), before)
       emit('distill-installed-bridge', { productionResolverAndWriter: true, realSessionAndCordisEvents: true, sender: 'synthetic; no live Agent or model', mode: result.mode })
     } finally { distiller.dispose() }
-    const { DistillFilesCatalog } = await import('../dist/distill-files.js')
+    const { DistillFilesCatalog } = await import('../dist/core/distill-files.js')
     const snapshots = await persistence.list()
     assert.equal(snapshots.find(x => x.header.id === seed.id).header.cwd, root)
     const catalog = new DistillFilesCatalog(async () => home, path.join(root, 'd-trash-distill'), async () => [], assert.fail)

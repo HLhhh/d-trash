@@ -71,11 +71,11 @@ async function bootHost(seed = false) {
   registry = host.get('workspaceRegistry')
   const trash = host.get('trash')
   // Mandatory fixture seam installed before ANY operation: native rename, temporary .Trash only.
-  const { NativeSystemTrash } = await import('../dist/system-trash.js')
-  trash.purger.systemTrash = new NativeSystemTrash('darwin', () => temporary)
+  const { NativeSystemTrash } = await import('../dist/adapters/os/system-trash.js')
+  trash.core.purger.systemTrash = new NativeSystemTrash('darwin', () => temporary)
   assert.equal(process.platform, 'darwin', 'This journey requires real macOS rename; other platforms fail explicitly')
   const llm = host.get('llm')
-  const { TURN_PROMPT } = await import('../dist/distill-turn.js')
+  const { TURN_PROMPT } = await import('../dist/core/distill-turn.js')
   host.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'e2e', model: realModel ? process.env.DSH_E2E_MODEL : 'deterministic' }) })
   const { LlmAdapter } = installed('@deepseek-ai/dsh-llm')
   class Adapter extends LlmAdapter {
@@ -198,7 +198,7 @@ async function rows() { const result = await api.listTrash(); assert.equal(resul
 async function assertUntouched(id) { assert.equal((await rows()).some(([key]) => key === id), false); assert.equal(registry.archivedSessionIds.includes(id), false); assert.ok(registry.list().some(w => w.sessionIds.includes(id))); assert.ok(fs.existsSync(sources.get(id))) }
 async function main() {
   assert.ok(process.versions.electron)
-  const { NativeSystemTrash } = await import('../dist/system-trash.js')
+  const { NativeSystemTrash } = await import('../dist/adapters/os/system-trash.js')
   const nativeMove = NativeSystemTrash.prototype.move
   NativeSystemTrash.prototype.move = function (source, ...args) {
     assert.equal(this.userHome(), temporary, 'Native Trash MUST be explicitly redirected before every move')
@@ -251,7 +251,7 @@ async function main() {
     assert.equal(fallbackInputs.length, before + 1)
     const file = (await api.listDistillFiles()).value.files.find(row => row.sessionId === id)
     assert.equal(file.mode, 'llm'); assert.ok(file.transcript.retainedMessages > 0)
-    const md = fs.readFileSync(file.path, 'utf8'), { TURN_PROMPT } = await import('../dist/distill-turn.js')
+    const md = fs.readFileSync(file.path, 'utf8'), { TURN_PROMPT } = await import('../dist/core/distill-turn.js')
     assert.match(md, /Mode: llm/); assert.match(md, /Plugin LLM fallback/); assert.ok(!md.includes(TURN_PROMPT)); assert.doesNotMatch(md, /POLLUTED_EXTERNAL/)
     const persisted = fs.readFileSync(sources.get(id), 'utf8')
     assert.ok(persisted.includes(TURN_PROMPT)); assert.match(persisted, /POLLUTED_EXTERNAL_2/)
@@ -327,7 +327,7 @@ async function main() {
     assert.equal((await rows()).length, 5)
     await until(() => text(panel.render()).includes(path.basename(files[0].path)), 'reloaded Client artifact view')
     // Discovery remains independent of the best-effort directory registry.
-    fs.unlinkSync(path.join(home, 'logs/trash-distill-directories.jsonl')); host.get('trash').distillFiles.directories.clear()
+    fs.unlinkSync(path.join(home, 'logs/trash-distill-directories.jsonl')); host.get('trash').core.distillFiles.directories.clear()
     assert.deepEqual((await api.listDistillFiles()).value.files, files)
     assert.ok(wire.some(x => x.endpoint === 'trash/distillSession')); assert.ok(wire.some(x => x.endpoint === 'trash/removeFromTrash'))
     return { artifacts: files.length, markers: 5, rpcEndpoints: [...new Set(wire.map(x => x.endpoint))], transport: 'generated Client → installed Connection client envelopes → local Fetch Request/Response carrier → installed HostConnection routing → Gateway → strict Typert → Host' }

@@ -1,4 +1,4 @@
-import type { DistillResult } from './types.js'
+import type { DistillResult } from '../../core/types.js'
 
 export interface DistillTask {
   sessionId: string

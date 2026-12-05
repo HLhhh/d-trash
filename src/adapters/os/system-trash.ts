@@ -7,9 +7,8 @@ import { isCanonicalPath } from './fs-retry.js'
 
 /** Implementations must move on the same volume, never copy or erase the source.
  * recheck runs after preparation, before final synchronous checks/mutation. */
-export interface SystemTrash {
-  move(source: string, identity: BigIntStats, recheck: () => Promise<void>): Promise<void>
-}
+export type { SystemTrash } from '../../core/ports.js'
+import type { SystemTrash } from '../../core/ports.js'
 export function requireSameDevice(source: Pick<BigIntStats, 'dev'>, destination: Pick<BigIntStats, 'dev'>): void {
   if (source.dev !== destination.dev) throw Object.assign(new Error('System trash is on another volume; copying is not supported'), { code: 'EXDEV' })
 }

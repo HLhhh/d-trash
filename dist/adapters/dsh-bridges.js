@@ -1,6 +1,6 @@
 import { Session } from '@deepseek-ai/dsh-session';
-import { abortable } from './distill.js';
-import { DISTILL_PROMPT, isDistillRequest } from './distill-transcript.js';
+import { abortable } from '../core/distill.js';
+import { DISTILL_PROMPT, isDistillRequest } from '../core/distill-transcript.js';
 export function sessionServices(ctx) {
     const runtime = ctx;
     return { resolveAgent: id => {

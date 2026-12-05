@@ -4,8 +4,8 @@ import { join, toNamespacedPath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { retrySharing } from '../dist/fs-retry.js'
-import { acquireWriteLease } from '../dist/write-lease.js'
+import { retrySharing } from '../dist/adapters/os/fs-retry.js'
+import { acquireWriteLease } from '../dist/adapters/os/write-lease.js'
 import { fixture } from './phase4-fixture.mjs'
 
 let count = 0, skipped = 0
@@ -21,7 +21,7 @@ async function test(name, run, windowsOnly = false) {
 await test('locate/audit needs no session.lock; purge uses platform writer contract', async f => {
   await f.create()
   await rm(join(f.directory('a'), 'session.lock'))
-  assert.equal(await f.trash.purger.home('a'), f.home)
+  assert.equal(await f.trash.core.purger.home('a'), f.home)
   await f.trash.restoreSession('a'); await f.trash.trashSession('a')
   const audit = (await readFile(join(f.home, 'logs', 'trash.log'), 'utf8')).trim().split('\n').map(JSON.parse)
   assert.equal(audit.length, 3)
@@ -50,12 +50,12 @@ await test('retry policy bounds sharing failures and never retries EXDEV or POSI
 
 await test('rename failure preserves unmoved intent; later purge completes', async f => {
   await f.create()
-  const rename = f.trash.purger.systemTrash.move.bind(f.trash.purger.systemTrash)
-  f.trash.purger.systemTrash.move = async () => { throw Object.assign(new Error('sharing violation'), { code: 'EBUSY' }) }
+  const rename = f.trash.core.purger.systemTrash.move.bind(f.trash.core.purger.systemTrash)
+  f.trash.core.purger.systemTrash.move = async () => { throw Object.assign(new Error('sharing violation'), { code: 'EBUSY' }) }
   await assert.rejects(f.trash.removeFromTrash('a'), /\[moved-to-trash\].*sharing violation/)
   assert.ok(f.medium.get('a').purge)
   assert.equal(await readFile(f.log('a'), 'utf8'), 'SYNTHETIC TEST LOG ONLY\n')
-  f.trash.purger.systemTrash.move = rename
+  f.trash.core.purger.systemTrash.move = rename
   assert.equal(await f.trash.removeFromTrash('a'), true)
 })
 
@@ -126,7 +126,7 @@ await test('Windows staged recovery respects original-path writer semaphore', as
   await mkdir(staging)
   const target = join(staging, 'a-legacy')
   await rename(f.directory('a'), target)
-  const table = (await f.trash.domain()).table('trash')
+  const table = (await f.trash.core.domain()).table('trash')
   await table.put('a', { ...table.get('a'), purge: { source: f.directory('a'), target,
     dev: String(identity.dev), ino: String(identity.ino), deleting: false, logsDeleted: false } })
   const writer = await acquireWriteLease(f.directory('a'))

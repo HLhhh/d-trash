@@ -134,7 +134,7 @@ module.exports = async function reappearEvidence(installed, emit) {
       // Real plugin deletion emits to the real Host assembly/Gateway. Hold its
       // wire frame so old behavior remains observable after all durable cleanup.
       if (branch === 'failed' || branch === 'deferred') {
-        const { acquireWriteLease } = await import('../dist/write-lease.js')
+        const { acquireWriteLease } = await import('../dist/adapters/os/write-lease.js')
         const lease = branch === 'deferred' ? await acquireWriteLease(f.directory('a')) : undefined
         if (branch === 'failed') f.hooks.stat = () => { throw new Error('synthetic stat failure') }
         try { await assert.rejects(callerTrash.removeFromTrash('a'), branch === 'deferred' ? /D_TRASH_DEFERRED/ : /\[gate\]/) }

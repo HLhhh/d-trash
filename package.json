@@ -47,8 +47,16 @@
     }
   },
   "files": [
-    "dist",
-    "src",
+    "dist/index.*",
+    "dist/types.*",
+    "dist/client.*",
+    "dist/typert.*",
+    "dist/core",
+    "dist/adapters",
+    "src/index.ts",
+    "src/types.ts",
+    "src/core",
+    "src/adapters",
     "scripts",
     "tsconfig.json",
     "locale",

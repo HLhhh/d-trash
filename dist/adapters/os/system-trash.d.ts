@@ -3,9 +3,8 @@ import { type FileHandle } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 /** Implementations must move on the same volume, never copy or erase the source.
  * recheck runs after preparation, before final synchronous checks/mutation. */
-export interface SystemTrash {
-    move(source: string, identity: BigIntStats, recheck: () => Promise<void>): Promise<void>;
-}
+export type { SystemTrash } from '../../core/ports.js';
+import type { SystemTrash } from '../../core/ports.js';
 export declare function requireSameDevice(source: Pick<BigIntStats, 'dev'>, destination: Pick<BigIntStats, 'dev'>): void;
 /** HRESULT is a signed 32-bit LONG, including when a test supplies uint32. */
 export declare const hresultSucceeded: (result: number) => boolean;

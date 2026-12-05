@@ -24,10 +24,19 @@ try {
   // Host sources in that layout; keep this standalone bundle's dist/ contract.
   const packageDir = join(temporary, 'packages', 'trash')
   mkdirSync(join(packageDir, 'src'), { recursive: true })
-  cpSync(join(root, 'src', 'index.ts'), join(packageDir, 'src', 'index.ts'))
-  cpSync(join(root, 'src', 'types.ts'), join(packageDir, 'src', 'types.ts'))
-  for (const file of ['purge.ts', 'write-lease.ts', 'fs-retry.ts', 'system-trash.ts', 'distill.ts', 'distill-files.ts', 'distill-turn.ts', 'distill-host.ts', 'distill-transcript.ts']) cpSync(join(root, 'src', file), join(packageDir, 'src', file))
-  cpSync(join(root, 'src', 'operation-log.ts'), join(packageDir, 'src', 'operation-log.ts'))
+  const hostSources = [
+    'index.ts', 'types.ts',
+    'core/trash-core.ts', 'core/ports.ts', 'core/types.ts', 'core/purge.ts',
+    'core/operation-log.ts', 'core/distill.ts', 'core/distill-files.ts',
+    'core/distill-turn.ts', 'core/distill-transcript.ts',
+    'adapters/dsh-host.ts', 'adapters/dsh-bridges.ts',
+    'adapters/os/system-trash.ts', 'adapters/os/write-lease.ts', 'adapters/os/fs-retry.ts',
+  ]
+  for (const file of hostSources) {
+    const destination = join(packageDir, 'src', file)
+    mkdirSync(dirname(destination), { recursive: true })
+    cpSync(join(root, 'src', file), destination)
+  }
   symlinkSync(join(root, 'node_modules'), join(packageDir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   manifest.exports = {
@@ -58,7 +67,7 @@ try {
     },
   }
   const config = { compilerOptions: analysisOptions, include: ['src/index.ts'] }
-  writeFileSync(join(packageDir, 'tsconfig.host.json'), JSON.stringify(config))
+  writeFileSync(join(packageDir, 'tsconfig.host.json'), JSON.stringify({ ...config, include: ['src/index.ts', 'src/types.ts'] }))
   writeFileSync(join(protocolDir, 'tsconfig.host.json'), JSON.stringify(config))
   writeFileSync(join(sessionDir, 'tsconfig.host.json'), JSON.stringify({ ...config, include: ['src/types.ts'] }))
   writeFileSync(join(temporary, 'tsconfig.host.json'), JSON.stringify({

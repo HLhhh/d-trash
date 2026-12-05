@@ -34,9 +34,9 @@ await test('absent directory cleans ghost ownership, archive, marker and cache i
   await f.create()
   await rm(f.directory('a'), { recursive: true })
   f.calls.length = 0; f.logs.length = 0
-  f.trash.purger.deleteStaged = async () => assert.fail('ghost must not touch staging')
-  f.trash.purger.systemTrash.move = async () => assert.fail('ghost must not rename')
-  f.trash.purger.systemTrash.move = async () => assert.fail('ghost must not rm logs')
+  f.trash.core.purger.deleteStaged = async () => assert.fail('ghost must not touch staging')
+  f.trash.core.purger.systemTrash.move = async () => assert.fail('ghost must not rename')
+  f.trash.core.purger.systemTrash.move = async () => assert.fail('ghost must not rm logs')
   assert.equal(await f.trash.removeFromTrash('a'), true)
   await clean(f)
   assert.deepEqual(f.calls, ['detach:0', 'unarchive'])
@@ -102,7 +102,7 @@ for (const mode of ['not-trash', 'unarchived', 'unarchived-during-stat']) {
   await test(`absent logs still require marker and archive: ${mode}`, async f => {
     await f.create()
     await rm(f.directory('a'), { recursive: true })
-    if (mode === 'not-trash') await (await f.trash.domain()).table('trash').delete('a')
+    if (mode === 'not-trash') await (await f.trash.core.domain()).table('trash').delete('a')
     if (mode === 'unarchived') f.archived.delete('a')
     if (mode === 'unarchived-during-stat') f.hooks.stat = () => { f.archived.delete('a') }
     f.calls.length = 0; f.logs.length = 0
@@ -120,7 +120,7 @@ for (const point of ['locked', 'intent']) {
     await f.create()
     f.calls.length = 0; f.logs.length = 0
     f.hooks.report = (id, stage) => {
-      if (stage === point) f.trash.purger.observe = async () => undefined
+      if (stage === point) f.trash.core.purger.observe = async () => undefined
     }
     await assert.rejects(f.trash.removeFromTrash('a'), /\[recheck\].*identity changed/i)
     assert.equal(await readFile(f.log('a'), 'utf8'), 'SYNTHETIC TEST LOG ONLY\n')
@@ -144,7 +144,7 @@ await test('existing staged receipt resumes even when stat throws', async f => {
 
 await test('invalid existing receipt cannot fall through to absent-log cleanup', async f => {
   await f.create()
-  const table = (await f.trash.domain()).table('trash')
+  const table = (await f.trash.core.domain()).table('trash')
   const record = { ...table.get('a'), purge: { source: f.directory('a'), target: join(f.home, 'outside', 'a-invalid'),
     dev: '1', ino: '1', deleting: true, logsDeleted: true } }
   await table.put('a', record)

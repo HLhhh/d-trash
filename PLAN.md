@@ -741,7 +741,7 @@ build、test、清除 DSH_PROFILE_DIR 的安装版 rc.5 test:discovery、test:re
 
 不改 DSH 核心/真实 profile、不 install_bundle、不操作真实会话/真实系统回收站，不动 5.1/5.2、包身份/版本/domain；无发布/推送。只读兜底基于已持久化前缀，可能舍弃并发期间的有效新内容；既有宿主压缩可使早期内容不可见。默认确定性 sender/adapter 与 Electron Node 模式不证明真实模型质量、live Agent loop、GUI、网络恢复或 Windows 原生验收。路径检查仍非跨进程原子事务。
 
-## 第 6 期：core / adapters 分层重构 — 方案（2026-12-05，用户确认）
+## 第 6 期：core / adapters 分层重构 — 已交付（2026-12-05，隔离验收）
 
 ### 目标（用户确认）
 
@@ -750,10 +750,12 @@ build、test、清除 DSH_PROFILE_DIR 的安装版 rc.5 test:discovery、test:re
 - 目的：**插件内部整洁分层**（不做成独立可复用库，不出 `d-trash` 包）。
 - core 的依赖边界：**不 import DSH 集成**（`TypertRemoteService`、`@Remote`、`storageDomain`、`workspaceRegistry`、`sessionPersistence`、`client`），但**保留 `dsh-session` / `dsh-llm` 的类型**（领域模型本就用它们的类型）。
 
-### 目标结构
+### 最终结构
 
 ```
 src/
+  index.ts               # 再导出 default TrashService / Config / TrashRecord / DistillDependencies
+  types.ts               # 公共 ./types 的兼容再导出
   core/                  # 领域核心：不依赖 DSH 集成，只依赖端口接口 + dsh 类型
     trash-core.ts        # 回收站状态机：marker∩archived、deferred、purge intent、
                          #   empty 汇总、removed 通知、forSession/exclusive 串行
@@ -774,11 +776,18 @@ src/
 ### 做法与边界
 
 - `TrashService` 只保留「DSH 接线 + `@Remote` 方法签名」，把领域逻辑全部委托给 `TrashCore`；`TrashCore` 通过 `ports.ts` 的接口访问 marker 表、归档、会话定位、系统回收站、锁、removed 通知与操作日志。
-- 公共入口与包身份不变：`src/index.ts` 仍 `export default class TrashService` + `Config`；`dist/` 布局、`package.json` 的 `files`/`exports`、Typert 生成、Client 打包脚本保持兼容。
+- 公共入口与包身份不变：`src/index.ts` 再导出 default `TrashService`、`Config` 和既有公共类型，`src/types.ts` 再导出 core wire 类型；公共 `dist/index`、`dist/types`、经典脚本 `dist/client`、`dist/typert.*` 及 exports 保留，内部 dist 按 core/adapters 镜像。`rootDir: ./src`、Typert 分层源清单（显式包含两个再导出入口）、Client 新入口与 files 清单同步。
 - **不改行为**：这是纯结构性重构；marker∩archived、purge intent、deferred、removed、empty 汇总、提炼（源问答/LLM 兜底/转录筛选/产物）、5.1 sessionId、5.2 系统回收站 全部语义不变。
 - 103 组提炼回归 + 其余套件 + `npm run test:real`（10 项 E2E）+ discovery + pack 必须全绿；任何行为变化都视为失败。
 
-### 验收
+### 交付与验收证据
+
+- `TrashService` 的 7 个 Remote 逐一原签名委托 `TrashCore`；init→start、effect→dispose 保留懒打开失败重试、后台排队与等待关闭顺序。domain schema、Config、inject、locale、版本与依赖保持不变；生成 Typert 的差异仅为源码位置（sourceLocation/声明 source map）。
+- `ports.ts` 定义 TrashTable/TrashStore、ArchiveRegistry、SessionLocator/SessionSnapshot、SystemTrash、WriteLease/AcquireWriteLease、RemovalEmitter、OperationLogSink、HomeResolver/SessionHomeResolver；FileSystemPolicy 注入已有路径检查/重试，DistillPorts 连接已有提炼 reader/agent/LLM/transcript。core 无 DSH 集成 import，无 adapters 反向依赖。
+- 本轮 `npm run build`、带真实 pack 清单的全套 `npm test`（103 组提炼、11 组可追溯审计及其它套件）、`env -u DSH_PROFILE_DIR npm run test:discovery`、`npm run test:real -- --report /tmp/d-trash-e2e-result.json`（10/10）与 pack dry-run/资源核验通过。测试相对 import、私有故障注入位置、递归源码安全检查及变异工具目标同步到分层目录，断言语义不变。
+- Electron rc.5 隔离 E2E 确认真 profile 哈希不变、临时树外写入尝试 0、fixture 已清理。未安装 bundle、未改 DSH 核心或真实 profile、未操作真实会话/系统废纸篓；原生 rename 仅在临时 .Trash 验证。Windows 专属 6 项本机仍 SKIP，GUI/live Agent/真实模型质量仍单独验收；不把隔离回归称为真机 GUI 复验。
+
+### 验收标准（已满足本机适用项）
 
 - `grep` 证明 `src/core/*` 不 `import` 任何 `@deepseek-ai/dsh-*` 集成（`dsh-session/types`、`dsh-llm` 类型等允许）。
 - `TrashService` 瘦身：只有 DSH 接线 + Remote 签名 + 委托；领域逻辑在 `TrashCore`。

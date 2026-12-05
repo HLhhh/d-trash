@@ -1,8 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
-import { type DistillReader, type DistillLlm, type ResolveAgent } from './distill.js';
-import { type TranscriptReader } from './distill-transcript.js';
+import { type DistillReader, type DistillLlm, type ResolveAgent } from '../core/distill.js';
+import { type TranscriptReader } from '../core/distill-transcript.js';
 /** Structural subset of installed rc.5 GenerateOptions / StreamChunk. */
 export interface LlmStreamService {
     stream(options: {

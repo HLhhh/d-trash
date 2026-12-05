@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Service } from '@deepseek-ai/cordis'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fixture } from './phase4-fixture.mjs'
-import { acquireWriteLease } from '../dist/write-lease.js'
+import { acquireWriteLease } from '../dist/adapters/os/write-lease.js'
 
 let count = 0
 const missing = file => assert.rejects(lstat(file), { code: 'ENOENT' })
@@ -106,11 +106,11 @@ await test('gate, stat, intent and rm failures never emit; recovery alone never 
   f.hooks.put = (id, record) => { if (record.purge) throw new Error('intent failed') }
   await assert.rejects(f.trash.removeFromTrash('a'), /\[intent\]/)
   delete f.hooks.put
-  const remove = f.trash.purger.systemTrash.move.bind(f.trash.purger.systemTrash)
-  f.trash.purger.systemTrash.move = async () => { throw new Error('rm failed') }
+  const remove = f.trash.core.purger.systemTrash.move.bind(f.trash.core.purger.systemTrash)
+  f.trash.core.purger.systemTrash.move = async () => { throw new Error('rm failed') }
   await assert.rejects(f.trash.removeFromTrash('a'), /\[moved-to-trash\]/)
   assert.deepEqual(ids, [])
-  f.trash.purger.systemTrash.move = remove
+  f.trash.core.purger.systemTrash.move = remove
   // Deleting b cancels a's unmoved intent; a keeps its marker and ownership.
   assert.equal(await f.trash.removeFromTrash('b'), true)
   assert.deepEqual(ids, ['b'])
@@ -157,7 +157,7 @@ await test('projection warning and event warning preserve empty success count', 
   await f.create('a'); await f.create('b')
   const attempts = []
   f.ctx.on('api-session/removed', id => { attempts.push(id); throw new Error('notification failed') })
-  f.trash.purger.clearProjection = async () => { throw new Error('projection failed') }
+  f.trash.core.purger.clearProjection = async () => { throw new Error('projection failed') }
   assert.equal(await f.trash.emptyTrash(), 2)
   assert.deepEqual(attempts, ['a', 'b'])
   assert.equal(f.medium.size, 0)

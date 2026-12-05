@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { acquireWriteLease } from '../dist/write-lease.js'
+import { acquireWriteLease } from '../dist/adapters/os/write-lease.js'
 import { fixture } from './phase4-fixture.mjs'
 const exists = async path => lstat(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })
 // Installed JSONL listProjectDirs/listSessionDirs rules: all root directories
@@ -176,7 +176,7 @@ for (const mode of ['not-trash', 'unarchived', 'outside', 'extra-level', 'missin
   await test(`reject ${mode} without deleting payloads`, async f => {
     await f.create()
     if (mode === 'not-trash') {
-      const table = (await f.trash.domain()).table('trash'); await table.delete('a')
+      const table = (await f.trash.core.domain()).table('trash'); await table.delete('a')
     }
     if (mode === 'unarchived') f.archived.delete('a')
     if (mode === 'outside') {
@@ -328,7 +328,7 @@ await test('SIGKILL immediately after real rename leaves recoverable staging and
 await test('recovery rejects persisted targets outside the direct sibling staging and retains credentials', async f => {
   await f.create()
   const identity = await lstat(f.directory('a'), { bigint: true })
-  const table = (await f.trash.domain()).table('trash'), original = table.get('a')
+  const table = (await f.trash.core.domain()).table('trash'), original = table.get('a')
   for (const parent of [join(f.home, 'sessions', '.trash-purge-staging'),
     join(f.home, 'outside'), join(f.home, 'sessions.trash-purge-staging', 'nested')]) {
     const intent = { source: f.directory('a'), target: join(parent, 'a-synthetic'),
@@ -365,7 +365,7 @@ await test('legacy partial recursive deletion including lost lock moves remainin
   const target = join(staging, 'a-legacy')
   await rename(f.directory('a'), target)
   await rm(join(target, 'session.lock'))
-  const table = (await f.trash.domain()).table('trash')
+  const table = (await f.trash.core.domain()).table('trash')
   await table.put('a', { ...table.get('a'), purge: { source: f.directory('a'), target,
     dev: String(identity.dev), ino: String(identity.ino), deleting: true, logsDeleted: false } })
   assert.equal(await f.trash.removeFromTrash('a'), true)
@@ -390,7 +390,7 @@ for (const stage of ['detach', 'unarchive', 'marker']) {
 
 await test('projection failure is a warning and does not reverse physical deletion', async f => {
   await f.create()
-  f.trash.purger.clearProjection = async () => { throw new Error('cache unavailable') }
+  f.trash.core.purger.clearProjection = async () => { throw new Error('cache unavailable') }
   assert.equal(await f.trash.removeFromTrash('a'), true)
   assert.ok(f.logs.some(row => row.stage === 'projection' && row.result === 'warning'))
 })
@@ -407,8 +407,8 @@ await test('empty reports partial success and retains busy marker for retry', as
 
 await test('queued restore/retrash/empty cannot overtake a paused rename/delete', async f => {
   await f.create()
-  const pause = barrier(), remove = f.trash.purger.systemTrash.move.bind(f.trash.purger.systemTrash)
-  f.trash.purger.systemTrash.move = async (...args) => { await pause.wait(); await remove(...args) }
+  const pause = barrier(), remove = f.trash.core.purger.systemTrash.move.bind(f.trash.core.purger.systemTrash)
+  f.trash.core.purger.systemTrash.move = async (...args) => { await pause.wait(); await remove(...args) }
   const deletion = f.trash.removeFromTrash('a')
   await pause.arrived
   let restored = false, trashed = false

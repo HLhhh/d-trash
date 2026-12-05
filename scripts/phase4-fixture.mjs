@@ -1,8 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { randomUUID } from 'node:crypto'
-import { isCanonicalPath } from '../dist/fs-retry.js'
-import { requireSameDevice } from '../dist/system-trash.js'
+import { isCanonicalPath } from '../dist/adapters/os/fs-retry.js'
+import { requireSameDevice } from '../dist/adapters/os/system-trash.js'
 import TrashService from '../dist/index.js'
 import { mkdir, mkdtemp, readFile, writeFile, rename, rm, realpath, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -73,7 +73,7 @@ export async function fixture(existingHome, { start = false } = {}) {
   class FixtureTrashService extends TrashService {
     constructor(ctx) {
       super(ctx)
-      this.purger.systemTrash = { async move(source, identity, recheck) {
+      this.core.purger.systemTrash = { async move(source, identity, recheck) {
         if (!await isCanonicalPath(systemTrash)) throw new Error('Unsafe synthetic trash')
         requireSameDevice(identity, await stat(systemTrash, { bigint: true }))
         await recheck()
@@ -88,13 +88,13 @@ export async function fixture(existingHome, { start = false } = {}) {
     await ctx.plugin(FixtureTrashService)
     trash = ctx.get('trash')
   } else trash = new FixtureTrashService(ctx)
-  const report = trash.report.bind(trash)
-  trash.report = async (sessionId, stage, result, error) => {
+  const report = trash.core.report.bind(trash.core)
+  trash.core.report = async (sessionId, stage, result, error) => {
     await report(sessionId, stage, result, error)
     logs.push({ sessionId, stage, result, error: String(error ?? '') })
     await hooks.report?.(sessionId, stage, result)
   }
-  trash.operationLog.fallback = line => { fallbacks.push(JSON.parse(line)); hooks.fallback?.(line) }
+  trash.core.operationLog.fallback = line => { fallbacks.push(JSON.parse(line)); hooks.fallback?.(line) }
   return { home, systemTrash, ctx, trash, medium, archived, members, workspaces, hooks, calls, logs, fallbacks, directory, log,
     cache: id => join(home, 'storages', 'session_projcache', 'sessions', `${id}.json`),
     async create(id = 'a') {

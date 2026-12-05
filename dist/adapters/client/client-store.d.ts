@@ -1,5 +1,5 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
-import type { TrashRecord } from './types.js';
+import type { TrashRecord } from '../../core/types.js';
 export type TrashEntries = Array<[SessionId, TrashRecord]>;
 export interface WriteTicket {
     readonly sequence: number;

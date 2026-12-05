@@ -1,12 +1,13 @@
+import { isCanonicalPath } from '../dist/adapters/os/fs-retry.js'
 import { open } from 'node:fs/promises'
 import { once } from 'node:events'
-import { acquireWriteLease } from '../dist/write-lease.js'
+import { acquireWriteLease } from '../dist/adapters/os/write-lease.js'
 import { fixture } from './phase4-fixture.mjs'
-import { OperationLog } from '../dist/operation-log.js'
+import { OperationLog } from '../dist/core/operation-log.js'
 const [mode, value] = process.argv.slice(2)
 if (mode === 'audit') {
   // Explicit temporary fixture home, never the profile or an environment hint.
-  const log = new OperationLog(async () => value, () => { process.exitCode = 1 })
+  const log = new OperationLog(async () => value, () => { process.exitCode = 1 }, isCanonicalPath)
   await Promise.all(Array.from({ length: 60 }, (_, i) =>
     log.write('trashSession', 'synthetic', 'concurrent', 'ok', `child:${process.argv[4]}:${i}`)))
 } else if (mode === 'lock') {

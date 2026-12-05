@@ -1,12 +1,13 @@
+import { isCanonicalPath } from '../dist/adapters/os/fs-retry.js'
 import assert from 'node:assert/strict'
 import { lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { acquireWriteLease } from '../dist/write-lease.js'
+import { acquireWriteLease } from '../dist/adapters/os/write-lease.js'
 import { TrashErrorCode, SESSION_LOCK_BUSY_PREFIX, DEFERRED_PREFIX } from '../dist/types.js'
-import { MAX_BYTES, KEEP, OperationLog } from '../dist/operation-log.js'
+import { MAX_BYTES, KEEP, OperationLog } from '../dist/core/operation-log.js'
 import { fixture } from './phase4-fixture.mjs'
 
 const path = f => join(f.home, 'logs', 'trash.log')
@@ -87,11 +88,11 @@ await test('new logs directory is 0700, file 0600, existing bytes stay unchanged
 
 await test('domain failure is logged without changing the original rejection', async f => {
   await f.create()
-  const original = f.trash.domain
+  const original = f.trash.core.domain
   const error = new Error('domain unavailable')
-  f.trash.domain = async () => { throw error }
+  f.trash.core.domain = async () => { throw error }
   try { await assert.rejects(f.trash.restoreSession('a'), value => value === error) }
-  finally { f.trash.domain = original }
+  finally { f.trash.core.domain = original }
   assert.match((await rows(f)).at(-1).reason, /domain unavailable/)
   assert.equal(f.medium.has('a'), true)
 })
@@ -122,7 +123,7 @@ for (const stage of ['gate', 'lock', 'recheck', 'intent', 'moved-to-trash', 'det
     if (stage === 'detach') f.hooks.detach = () => { throw new Error('injected detach') }
     if (stage === 'unarchive') f.hooks.unarchive = () => { throw new Error('injected unarchive') }
     if (stage === 'marker') f.hooks.marker = () => { throw new Error('injected marker') }
-    if (stage === 'projection') f.trash.purger.clearProjection = async () => { throw new Error('injected projection') }
+    if (stage === 'projection') f.trash.core.purger.clearProjection = async () => { throw new Error('injected projection') }
     try {
       if (stage === 'projection') assert.equal(await f.trash.removeFromTrash('a'), true)
       else await assert.rejects(f.trash.removeFromTrash('a'), new RegExp(`\\[${stage}\\]`))
@@ -221,10 +222,10 @@ await test('write failure and a throwing fallback never change any Host operatio
   f.hooks.fallback = () => { throw new Error('fallback logger failed too') }
   await f.trash.restoreSession('a')
   await f.trash.trashSession('a')
-  const remove = f.trash.purger.systemTrash.move.bind(f.trash.purger.systemTrash)
-  f.trash.purger.systemTrash.move = async () => { throw new Error('primary rm failure') }
+  const remove = f.trash.core.purger.systemTrash.move.bind(f.trash.core.purger.systemTrash)
+  f.trash.core.purger.systemTrash.move = async () => { throw new Error('primary rm failure') }
   await assert.rejects(f.trash.removeFromTrash('a'), /primary rm failure/)
-  f.trash.purger.systemTrash.move = remove
+  f.trash.core.purger.systemTrash.move = remove
   assert.equal(await f.trash.emptyTrash(), 1)
   for (const action of ['trashSession', 'restoreSession', 'removeFromTrash', 'emptyTrash', 'recovery']) {
     assert.ok(f.fallbacks.some(row => row.action === action && typeof row.logError === 'string'), action)
@@ -278,7 +279,7 @@ await test('concurrent Host operations, logger instances and processes append wi
   for (let i = 0; i < 12; i++) await f.create(`s${i}`)
   await Promise.all(Array.from({ length: 12 }, (_, i) => f.trash.restoreSession(`s${i}`)))
   assert.equal((await rows(f)).length, 24)
-  const writers = Array.from({ length: 4 }, () => new OperationLog(async () => f.home, () => assert.fail('unexpected fallback')))
+  const writers = Array.from({ length: 4 }, () => new OperationLog(async () => f.home, () => assert.fail('unexpected fallback'), isCanonicalPath))
   const children = [0, 1].map(index => {
     const child = spawn(process.execPath, [fileURLToPath(new URL('./phase4-child.mjs', import.meta.url)),
       'audit', f.home, String(index)], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -321,7 +322,7 @@ await test('MAX_BYTES boundary rotates on next append with complete rows and 060
 
 await test('KEEP retains three archives and evicts exactly the oldest generation', async f => {
   await f.create()
-  const log = new OperationLog(async () => f.home, line => assert.fail(line))
+  const log = new OperationLog(async () => f.home, line => assert.fail(line), isCanonicalPath)
   const generations = []
   for (let i = 0; i < KEEP + 1; i++) {
     const prior = (await readFile(path(f), 'utf8')).trimEnd().split('\n')
@@ -384,7 +385,7 @@ await test('rotation failure leaves business success/original rejection intact a
 await test('new active file failure after rename falls back and recovers without losing archive lines', async f => {
   await f.create()
   const seed = await fill(f, 'create-failure')
-  const log = f.trash.operationLog
+  const log = f.trash.core.operationLog
   const append = log.append.bind(log)
   log.append = async (file, record) => {
     if (record.action === 'log-rotate') await mkdir(file) // deterministic creation obstruction after rename
@@ -418,12 +419,13 @@ await test('concurrent processes and instances rotating preserve every retained 
   await f.create()
   const seed = await fill(f, 'concurrent-rotate')
   const fallbacks = []
-  const writers = Array.from({ length: 4 }, () => new OperationLog(async () => f.home, line => fallbacks.push(line)))
+  const writers = Array.from({ length: 4 }, () => new OperationLog(async () => f.home, line => fallbacks.push(line), isCanonicalPath))
   // Large whole records force multiple rotations with all test lines still
   // inside KEEP. Each child starts its own OperationLog and process-local queue.
   const childSource = String.raw`
-    import { OperationLog } from ${JSON.stringify(new URL('../dist/operation-log.js', import.meta.url).href)};
-    const log = new OperationLog(async () => process.argv[1], line => { console.error(line); process.exitCode = 1 });
+    import { OperationLog } from ${JSON.stringify(new URL('../dist/core/operation-log.js', import.meta.url).href)};
+    import { isCanonicalPath } from ${JSON.stringify(new URL('../dist/adapters/os/fs-retry.js', import.meta.url).href)};
+    const log = new OperationLog(async () => process.argv[1], line => { console.error(line); process.exitCode = 1 }, isCanonicalPath);
     await Promise.all(Array.from({length: 60}, (_, i) => log.write('trashSession', 'synthetic', 'rotate-concurrent', 'ok',
       'child:' + process.argv[2] + ':' + i + ':' + '字'.repeat(8000))));
   `

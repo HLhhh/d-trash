@@ -7,7 +7,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const result = await build({
   absWorkingDir: root,
   stdin: {
-    contents: `import registerClient from './src/client.ts'
+    contents: `import registerClient from './src/adapters/dsh-client.ts'
 import contribution from './dist/typert.remote-client.js'
 registerClient(contribution)
 `,

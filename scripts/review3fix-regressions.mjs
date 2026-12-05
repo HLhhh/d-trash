@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { lstat, readFile, readdir } from 'node:fs/promises'
 import { win32, join } from 'node:path'
-import { NativeSystemTrash, hresultSucceeded } from '../dist/system-trash.js'
+import { NativeSystemTrash, hresultSucceeded } from '../dist/adapters/os/system-trash.js'
 import { fixture } from './phase4-fixture.mjs'
 
 let count = 0
@@ -74,7 +74,7 @@ await test('Windows refusal preserves Host intent, every payload, records and no
     const payload = await Promise.all(entries.map(name => readFile(join(f.directory('a'), name))))
     const { native } = preflight({ inspectBin: async () => ({ canonical: true, identity: before }) })
     // Inject only read-only Windows preflight; production Host, lease and refusal run.
-    f.trash.purger.systemTrash = { move: (_, stats, recheck) => native.move(source, stats, recheck) }
+    f.trash.core.purger.systemTrash = { move: (_, stats, recheck) => native.move(source, stats, recheck) }
     let removed = 0
     f.ctx.on('api-session/removed', () => { removed++ })
     for (let retry = 0; retry < 2; retry++) await assert.rejects(f.trash.removeFromTrash('a'), /disabled.*source retained/)
@@ -96,10 +96,10 @@ await test('Windows refusal preserves Host intent, every payload, records and no
   } finally { await f.dispose() }
 })
 await test('production trash source has no destructive binding, COM queue or fallback', async () => {
-  const files = (await readdir(new URL('../src/', import.meta.url))).filter(name => name.endsWith('.ts'))
+  const files = (await readdir(new URL('../src/', import.meta.url), { recursive: true })).filter(name => name.endsWith('.ts'))
   for (const file of files) assert.doesNotMatch(await readFile(new URL(`../src/${file}`, import.meta.url), 'utf8'),
     /\b(?:SHFileOperation[AW]?|DeleteFile[AW]?|RemoveDirectory[AW]?)\s*['"(]/)
-  const adapter = await readFile(new URL('../src/system-trash.ts', import.meta.url), 'utf8')
+  const adapter = await readFile(new URL('../src/adapters/os/system-trash.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(adapter, /\b(?:rm|unlink|copyFile|cp)\s*\(|['"](?:CoCreateInstance|DeleteItem|PerformOperations)['"]/)
   assert.match(adapter, /__stdcall/); assert.match(adapter, /koffi\.sizeof\('void\*'\) === 4 \? koffi\.pack : koffi\.struct/)
 })

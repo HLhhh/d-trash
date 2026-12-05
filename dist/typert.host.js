@@ -103,7 +103,7 @@ const $remote = createTypertRemoteInfo({
         create: d_trash_trash_distillSession_result$schema,
         jsonSchema: {"type":"object","properties":{"path":{"type":"string"},"summary":{"type":"string"},"mode":{"type":"string","enum":["session","llm"]},"provider":{"type":"string"},"model":{"type":"string"},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}],"description":"null: the source Agent uses its own context; no plugin transcript."}},"required":["path","summary","mode","transcript"],"additionalProperties":true},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":271,"column":9},
+      sourceLocation: {"file":"packages/trash/src/adapters/dsh-host.ts","line":124,"column":9},
     },
     'trash/emptyTrash': {
       service: 'trash',
@@ -117,7 +117,7 @@ const $remote = createTypertRemoteInfo({
         create: d_trash_trash_emptyTrash_result$schema,
         jsonSchema: {"type":"number"},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":246,"column":9},
+      sourceLocation: {"file":"packages/trash/src/adapters/dsh-host.ts","line":119,"column":9},
     },
     'trash/listDistillFiles': {
       service: 'trash',
@@ -130,7 +130,7 @@ const $remote = createTypertRemoteInfo({
         create: d_trash_trash_listDistillFiles_result$schema,
         jsonSchema: {"type":"object","properties":{"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},"generatedAt":{"type":"string"},"sessionId":{"type":"string"},"mode":{"type":"string","enum":["session","llm"]},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}]}},"required":["path","name","generatedAt","sessionId","mode","transcript"],"additionalProperties":true}},"warnings":{"type":"array","items":{"type":"string"}}},"required":["files","warnings"],"additionalProperties":true},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":306,"column":9},
+      sourceLocation: {"file":"packages/trash/src/adapters/dsh-host.ts","line":129,"column":9},
     },
     'trash/listTrash': {
       service: 'trash',
@@ -144,7 +144,7 @@ const $remote = createTypertRemoteInfo({
         create: d_trash_trash_listTrash_result$schema,
         jsonSchemaError: 'typert tool schema: unsupported selected tuple type',
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":465,"column":9},
+      sourceLocation: {"file":"packages/trash/src/adapters/dsh-host.ts","line":135,"column":9},
     },
     'trash/removeFromTrash': {
       service: 'trash',
@@ -174,7 +174,7 @@ const $remote = createTypertRemoteInfo({
         create: d_trash_trash_removeFromTrash_result$schema,
         jsonSchema: {"type":"boolean"},
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":237,"column":9},
+      sourceLocation: {"file":"packages/trash/src/adapters/dsh-host.ts","line":113,"column":9},
     },
     'trash/restoreSession': {
       service: 'trash',
@@ -204,7 +204,7 @@ const $remote = createTypertRemoteInfo({
         create: d_trash_trash_restoreSession_result$schema,
         jsonSchemaError: 'typert tool schema: unsupported void value',
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":210,"column":9},
+      sourceLocation: {"file":"packages/trash/src/adapters/dsh-host.ts","line":107,"column":9},
     },
     'trash/trashSession': {
       service: 'trash',
@@ -234,7 +234,7 @@ const $remote = createTypertRemoteInfo({
         create: d_trash_trash_trashSession_result$schema,
         jsonSchemaError: 'typert tool schema: unsupported void value',
       },
-      sourceLocation: {"file":"packages/trash/src/index.ts","line":178,"column":9},
+      sourceLocation: {"file":"packages/trash/src/adapters/dsh-host.ts","line":101,"column":9},
     },
   },
 }, z)

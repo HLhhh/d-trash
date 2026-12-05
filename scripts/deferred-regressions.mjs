@@ -4,7 +4,7 @@ import { lstat, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fixture } from './phase4-fixture.mjs'
-import { acquireWriteLease } from '../dist/write-lease.js'
+import { acquireWriteLease } from '../dist/adapters/os/write-lease.js'
 import { DEFERRED_PREFIX } from '../dist/types.js'
 
 let count = 0

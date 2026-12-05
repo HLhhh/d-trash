@@ -1,7 +1,5 @@
-export interface WriteLease {
-    verify(): Promise<void>;
-    release(): Promise<void>;
-}
+export type { WriteLease } from '../../core/ports.js';
+import type { WriteLease } from '../../core/ports.js';
 /** Exactly the JSONL backend's Win32 namespace and path normalization. */
 export declare const semaphoreName: (path: string) => string;
 /** Native backend-compatible exclusion, never a plugin-only directory lock.

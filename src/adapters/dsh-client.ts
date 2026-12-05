@@ -1,9 +1,9 @@
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
-import { SESSION_LOCK_BUSY_PREFIX, DEFERRED_PREFIX, type TrashRecord, type DistillResult, type DistillFile } from './types.js'
-import { copy, type CopyKey } from './client-copy.js'
-import { trashStore, type TrashEntries } from './client-store.js'
-import { DistillTasks, type DistillTask } from './distill-tasks.js'
-import { WorkspaceSync, type WorkspaceProjection, type WorkspaceReader } from './workspace-sync.js'
+import { SESSION_LOCK_BUSY_PREFIX, DEFERRED_PREFIX, type TrashRecord, type DistillResult, type DistillFile } from '../core/types.js'
+import { copy, type CopyKey } from './client/client-copy.js'
+import { trashStore, type TrashEntries } from './client/client-store.js'
+import { DistillTasks, type DistillTask } from './client/distill-tasks.js'
+import { WorkspaceSync, type WorkspaceProjection, type WorkspaceReader } from './client/workspace-sync.js'
 
 // The browser build calls this with the generated, bundled Remote contribution.
 export default function registerTrashClient(contribution: TypertRemoteContribution): void {
@@ -44,7 +44,7 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
     removeFromTrash(sessionId: SessionId): Promise<RemoteResult<boolean>>
     emptyTrash(): Promise<RemoteResult<number>>
     distillSession(sessionId: SessionId): Promise<RemoteResult<DistillResult>>
-    listDistillFiles(): Promise<RemoteResult<import('./types.js').DistillFiles>>
+    listDistillFiles(): Promise<RemoteResult<import('../core/types.js').DistillFiles>>
   }
   interface PanelInjected {
     trash: TrashRemote

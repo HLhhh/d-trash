@@ -1,8 +1,20 @@
-# d-trash — 会话回收站、系统回收站与提炼（第 5 期修订）
+# d-trash — 会话回收站、系统回收站与提炼（第 6 期分层）
 
 第 1–4 期、5.2 及第 5 期提炼修订已交付（修订为隔离验收）；原 5.3 面板 agent 提炼已废弃并移除。收进保留日志并归档；普通恢复不变；单条移出与清空在 macOS 将日志目录移入系统废纸篓，可在系统层面恢复；评审三后 Windows 原生移动暂时明确拒绝，源与凭据保留。第 4 期「staging→rm、不可恢复」终态**已废弃**。
 方案以随包提供的 `PLAN.md` 为准。既有真机入口和第 4 期两个会话的清理验收已通过（用户既有记录）；
 本次开源整理仅运行隔离回归，未安装、重载或修改真实 profile，未操作真实会话。
+
+## 代码分层（第 6 期，已交付）
+
+`src/index.ts` 再导出 `adapters/dsh-host.ts` 的 default `TrashService`、`Config`，保留 `TrashRecord` 与 `DistillDependencies` 类型；`src/types.ts` 再导出 `core/types.ts`。外部 main/exports 不变，经典 Client 仍由 `dist/client.js` 注册，版本仍为 0.3.2。
+
+`core/trash-core.ts` 是普通类，承担 marker∩archived、补偿、purge/recovery、deferred 启动重试、removed 通知、empty 汇总、forSession/exclusive 串行和提炼/产物列表编排。`core/ports.ts` 用结构接口隔离 marker 表及生命周期（TrashTable/TrashStore）、归档与 detach（ArchiveRegistry）、会话观察（SessionLocator/SessionSnapshot）、系统回收站/租约（SystemTrash/WriteLease）、通知/日志/home（RemovalEmitter/OperationLogSink/HomeResolver/SessionHomeResolver）；FileSystemPolicy 承接既有路径检查与重试，DistillPorts 承接既有提炼能力。core 只保留 dsh-session/types 的类型导入，不 ctx.get、不 Remote、不导入 adapters。
+
+`adapters/dsh-host.ts` 保留原 domain version 1/schema、static Config/inject 和 7 个 Remote 签名；构造函数提供端口，Remote 原样委托 core，Cordis init/effect 分别调用 start/dispose。懒打开、失败重试、后台扫描和卸载等待仍由 core 按原顺序执行。`adapters/dsh-bridges.ts` 保留 sessionReader/sessionServices/llmService/transcriptReader；`adapters/os/` 放 system-trash、write-lease、fs-retry。`core/` 同时容纳 purge、distill/turn/transcript/files、operation-log 和 wire types，既有文件门禁与错误语义不变。
+
+`adapters/dsh-client.ts` 保留 React hooks/slots，`adapters/client/` 放 store、workspace-sync、copy、distill-tasks；locale JSON 仍是唯一文案源。`tsconfig.rootDir: ./src` 令内部 dist 镜像新目录；Typert staging 显式复制 Host/core/OS 源与两个兼容入口，Client 打包改用新入口，package files 纳入新目录。生成的 Typert 除源码位置（sourceLocation/声明 source map）搬迁外完全一致，公共 codec/schema 与声明不变。
+
+本轮 build、全套 npm test（103 组提炼，含 pack 负对照）、去掉 DSH_PROFILE_DIR 的 discovery、安装版 Electron 隔离 10 项 E2E、pack dry-run/资源核验通过；真 profile 哈希未变、临时树外写入尝试 0。Windows 专属原生用例仍需 Windows，GUI/live Agent/真实模型质量不由这次结构重构证明。
 
 ## Host 协议与状态
 
@@ -41,7 +53,7 @@ marker 写入失败时，仅在原先未归档且确认没有 marker 时撤销�
 ## 移入系统回收站与失败恢复
 
 官方把 session pruning 定义为带外 backend maintenance，持久化 seam 无 delete API。
-`src/purge.ts` 使用 `src/write-lease.ts` 的 backend 兼容写租约：POSIX 保留官方
+`src/core/purge.ts` 使用 `src/adapters/os/write-lease.ts` 的 backend 兼容写租约：POSIX 保留官方
 `@deepseek-ai/node-addon-system/flock`，以 O_NOFOLLOW 打开既有普通锁文件，不创建/截断/unlink；
 Windows 只加载 Koffi 3.1.1，以 `Local\dsh-session-lock-<sha256(resolve(lockPath).toLowerCase())>`
 命名的 count-1 内核信号量与 JSONL backend 写者互斥，不需要 `session.lock`，也不加载 POSIX addon。
@@ -142,7 +154,7 @@ Cordis class-plugin `[Service.init]` 在构造/apply 后投递 0ms unref timer �
 ## 持久化操作日志
 
 Host 将操作记录追加到 **`$DSH_HOME/logs/trash.log`**（UTF-8 JSONL，一行一个 JSON）。
-这里的 home 由 `src/purge.ts` 共用的 stat 路径/realpath 校验反推，**不读取环境变量**。
+这里的 home 由 `src/core/purge.ts` 共用的 stat 路径/realpath 校验反推，**不读取环境变量**。
 每个 Host 实例首次定位后缓存该 home，在 purge 移走 source 前预先定位；重启后可从已打开 marker 内
 原 stat 写入的 `purge.source` 重新推导。目标会话不存在或清空列表为空时，尝试其它 marker 凭据，
 再由 `sessionPersistence.list()` 获取候选 id 并重新 `stat` 校验，不从 id 拼原目录。
@@ -151,7 +163,7 @@ Host 将操作记录追加到 **`$DSH_HOME/logs/trash.log`**（UTF-8 JSONL，一
 POSIX 目录不存在则以 **0700** 创建；日志文件以 **0600** 创建并在每次打开后收紧到 0600。Windows 不承诺 POSIX mode 位等价于 ACL。
 已有 logs 目录的权限保持原样；home/logs 的 symlink、日志 symlink 与非普通文件拒绝写入。
 文件始终以 `O_APPEND` 打开，不截断；同进程所有实例共用按路径串行队列。
-轮转策略固定为 `src/operation-log.ts` 的 **`MAX_BYTES = 4 * 1024 * 1024`（4 MiB）、`KEEP = 3`**，不读取环境变量。
+轮转策略固定为 `src/core/operation-log.ts` 的 **`MAX_BYTES = 4 * 1024 * 1024`（4 MiB）、`KEEP = 3`**，不读取环境变量。
 每次追加前在同一按路径队列内检查：当前文件**严格大于** 4 MiB 时，先删除最旧的 `trash.log.3`，
 再逆序 `trash.log.2 → .3`、`.1 → .2`、`trash.log → .1`，最后新建 0600 的 `trash.log`，先写轮转记录再写业务记录。
 刚好 4 MiB 不轮转；使其超限的完整一行保留在原文件，下一次追加才触发。最多保留活动文件加三份归档，
@@ -345,7 +357,7 @@ if ($LASTEXITCODE -ne 0) { throw 'discovery failed' }
 
 有效 discovery 应输出 runtime 中的 electron/node/dsh、official-lease-import 的明确结果，
 official-lease-mutual-exclusion 的 bothDirections/reacquire=true、四个 slot/Gateway 证据和最终 PASS，
-不能只有 SKIP。pack 应列出 d-trash、dist/write-lease.js、dist/fs-retry.js、dist/system-trash.js 与所需资源，无 CODEX 报告。
+不能只有 SKIP。pack 应列出 d-trash、dist/adapters/os/write-lease.js、dist/adapters/os/fs-retry.js、dist/adapters/os/system-trash.js 与所需资源，无 CODEX 报告。
 失败时回传两份 platform 日志、命令退出码、node --version、npm --version、Windows 版本与 CPU 架构；
 不要回传真实会话内容。保留失败原文；不跳过锁竞争/路径门禁来获得绿色结果。
 
@@ -365,7 +377,7 @@ macOS：
 Windows（当前版本的预期是安全拒绝；尚未执行）：
 
 1. 在独立 Windows VM / 专用测试用户运行上面的 build/test/discovery/pack 自检。不要安装 bundle 或改 profile。记录 OS/CPU、Node/Electron/DSH 版本、退出码与 PASS/SKIP；Node 的只读 seam 绿测不代替原生预检。
-2. 在测试用户固定本地卷创建无价值合成目录，写入中文/空格文件名、嵌套目录、多代日志与非空 payload；记录递归相对路径、大小、哈希及源 inode。用一个本地 Node 脚本 import `dist/system-trash.js`，调用 `new NativeSystemTrash().move(source, await lstat(source,{bigint:true}), async()=>{throw Error('unexpected mutation gate')})`，捕获错误后重新比较目录清单/哈希/inode。正常 bin 预检成功也必须是 ENOTSUP，不能调用 recheck；源完整保留、测试用户回收站无新增，无确认/进度/错误 UI。
+2. 在测试用户固定本地卷创建无价值合成目录，写入中文/空格文件名、嵌套目录、多代日志与非空 payload；记录递归相对路径、大小、哈希及源 inode。用一个本地 Node 脚本 import `dist/adapters/os/system-trash.js`，调用 `new NativeSystemTrash().move(source, await lstat(source,{bigint:true}), async()=>{throw Error('unexpected mutation gate')})`，捕获错误后重新比较目录清单/哈希/inode。正常 bin 预检成功也必须是 ENOTSUP，不能调用 recheck；源完整保留、测试用户回收站无新增，无确认/进度/错误 UI。
 3. 仅在可销毁 VM 中分别设置回收站预算不足（合成目录超过预算）和禁用回收策略，再重复步骤 2。当前版本仍应拒绝：预检失败或 ENOTSUP；源完整、无系统回收站新增。这验证拒绝实现，不能验证未实现的 COM 成功路径。不要改日常用户策略。
 4. 对 UNC/超长/通配符/NUL 输入验证路径门禁；对可移动盘、挂载别名、无可用 bin 或跨设备验证预检拒绝。只使用合成路径。运行 Host seam 回归核对单条/重试/empty 为失败、intent 与归档/成员保留、不发 removed；已有 payload 的 legacy staging 保留。普通收进/恢复/提炼不受平台拒绝影响。
 5. 将来启用 COM 前须另立验收：官方契约证明不可回收时源保留；vtable 签名/GUID/槽位、stdcall、CoInitializeEx/CoUninitialize 配对、每个接口 Release、SUCCEEDED（含 S_FALSE）、PerformOperations HRESULT 与 GetAnyOperationsAborted、逐项失败、容量/禁用/取消/权限/子项失败都必须 fail-closed，且不 fallback。当前版本不应有可进入的 COM 删除路径；不能把未来清单写成本轮通过。
@@ -381,7 +393,7 @@ Windows（当前版本的预期是安全拒绝；尚未执行）：
 
 无 runtime Inspect 工具，按 dsh-doc 只读核对安装版 DSH **0.2.2-rc.5 / Electron 44.7.0 / Node 24.21.0** ASAR 源码。`dsh-api-session-controller/src/index.ts` 的 resolveAgent 返回 `{agent}|{error}`；`dsh-agent/src/runtime-types.ts` 的 send 为 `(UserMessage,InboxTarget,wakeup):void`，status 为 idle|running，inbox 为 nextTurn/nextStep；`dsh-session/src/types.ts` 的 assistant/message 有 turn/step/message/interrupted，turn/end 有 turn/reason。`whenIdle()` 不标识一轮完成，故不用它取结果，也不新增 deprecated snapshotEvents 同步读取。
 
-`src/distill-turn.ts` 在空闲且无待处理输入时，以同步区间记录 session.seq、注册 agent.ctx session/event，再发送带随机 request UUID 的 user message（next-turn,true）。观察 boundary 后的 turn/start，以我们 user/message.id 绑定该轮；只取这个消息之后同 turn 的 assistant/message text block，等待同 turn/end completed。其它会话、旧序号/turn、后续 turn 的 assistant 均不参与。仅非本请求且属于当前 turn 的 user/message 视为并发污染；安装版事件不含 turn 字段时用 turn/start..end 区间识别，详见下方修订。仅推理、空文本、工具块/事件、模型错误、其它非 completed、明确 NO_REUSABLE_CONTENT/中英文无可复用声明均失败；无产物、不收进。同轮并发输入、assistant interrupted 或 turn/end interrupted 自动改走只读 LLM，混合工具/模型等失败仍不兜底。成功 Markdown 记录 request UUID，便于区分重复提炼。
+`src/core/distill-turn.ts` 在空闲且无待处理输入时，以同步区间记录 session.seq、注册 agent.ctx session/event，再发送带随机 request UUID 的 user message（next-turn,true）。观察 boundary 后的 turn/start，以我们 user/message.id 绑定该轮；只取这个消息之后同 turn 的 assistant/message text block，等待同 turn/end completed。其它会话、旧序号/turn、后续 turn 的 assistant 均不参与。仅非本请求且属于当前 turn 的 user/message 视为并发污染；安装版事件不含 turn 字段时用 turn/start..end 区间识别，详见下方修订。仅推理、空文本、工具块/事件、模型错误、其它非 completed、明确 NO_REUSABLE_CONTENT/中英文无可复用声明均失败；无产物、不收进。同轮并发输入、assistant interrupted 或 turn/end interrupted 自动改走只读 LLM，混合工具/模型等失败仍不兜底。成功 Markdown 记录 request UUID，便于区分重复提炼。
 
 当前没有 compaction 调用、独立 preset 任务或按次 agent 选择器；原方案沿革与原因见 [PLAN 偏差索引](../PLAN.md#deviation-index)。当前 prompt 统一输出任务、附依据的经验/结论、坑与未决问题，未保留原经验/操作记录/skill/新需求四类 type/body 协议，不自动安装 skill。用户此前的 token/质量反馈是重做原因，不代表当前已通过真实模型改善验收。
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { PurgeError } from '../dist/purge.js'
+import { PurgeError } from '../dist/core/purge.js'
 import { SESSION_LOCK_BUSY_PREFIX, DEFERRED_PREFIX, TrashErrorCode } from '../dist/types.js'
-import { copy } from '../dist/client-copy.js'
+import { copy } from '../dist/adapters/client/client-copy.js'
 
 export async function runPanelRegressions({ entries, mount, find, tick, records, archived,
   panelCalls, panelFailures, panelFiles, setLanguage, clientArchived, clientArchiveCalls, clientArchiveControl, hostRemote,

@@ -5,7 +5,7 @@
       __defProp(target, name, { get: all[name], enumerable: true });
   };
 
-  // src/types.ts
+  // src/core/types.ts
   var SESSION_LOCK_BUSY_PREFIX = `[${"D_TRASH_SESSION_LOCK_BUSY" /* SessionLockBusy */}] `;
   var DEFERRED_PREFIX = `[${"D_TRASH_DEFERRED" /* Deferred */}] `;
 
@@ -143,10 +143,10 @@
     }
   };
 
-  // src/client-copy.ts
+  // src/adapters/client/client-copy.ts
   var copy = { en: en_default.trash, zh: zh_default.trash };
 
-  // src/client-store.ts
+  // src/adapters/client/client-store.ts
   var TrashStore = class {
     entries = null;
     listeners = /* @__PURE__ */ new Set();
@@ -226,7 +226,7 @@
   };
   var trashStore = new TrashStore();
 
-  // src/distill-tasks.ts
+  // src/adapters/client/distill-tasks.ts
   var message = (error62) => error62 && typeof error62 === "object" && "message" in error62 ? String(error62.message) : String(error62);
   var DistillTasks = class {
     constructor(distill, move, saved) {
@@ -280,7 +280,7 @@
     }
   };
 
-  // src/workspace-sync.ts
+  // src/adapters/client/workspace-sync.ts
   var signature = (snapshot) => JSON.stringify([snapshot.archivedSessionIds, snapshot.pinnedSessionIds]);
   var WorkspaceSync = class {
     constructor(projection, remote) {
@@ -357,7 +357,7 @@
     }
   };
 
-  // src/client.ts
+  // src/adapters/dsh-client.ts
   function registerTrashClient(contribution) {
     const errorMessage = (reason) => reason !== null && typeof reason === "object" && "message" in reason && typeof reason.message === "string" ? reason.message : String(reason);
     const namespace = "trash";
@@ -21198,7 +21198,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_distillSession_result$schema,
           jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "enum": ["session", "llm"] }, "provider": { "type": "string" }, "model": { "type": "string" }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }], "description": "null: the source Agent uses its own context; no plugin transcript." } }, "required": ["path", "summary", "mode", "transcript"], "additionalProperties": true }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 271, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/adapters/dsh-host.ts", "line": 124, "column": 9 }
       },
       "trash/emptyTrash": {
         service: "trash",
@@ -21211,7 +21211,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_emptyTrash_result$schema,
           jsonSchema: { "type": "number" }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 246, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/adapters/dsh-host.ts", "line": 119, "column": 9 }
       },
       "trash/listDistillFiles": {
         service: "trash",
@@ -21223,7 +21223,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_listDistillFiles_result$schema,
           jsonSchema: { "type": "object", "properties": { "files": { "type": "array", "items": { "type": "object", "properties": { "path": { "type": "string" }, "name": { "type": "string" }, "generatedAt": { "type": "string" }, "sessionId": { "type": "string" }, "mode": { "type": "string", "enum": ["session", "llm"] }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }] } }, "required": ["path", "name", "generatedAt", "sessionId", "mode", "transcript"], "additionalProperties": true } }, "warnings": { "type": "array", "items": { "type": "string" } } }, "required": ["files", "warnings"], "additionalProperties": true }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 306, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/adapters/dsh-host.ts", "line": 129, "column": 9 }
       },
       "trash/listTrash": {
         service: "trash",
@@ -21236,7 +21236,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_listTrash_result$schema,
           jsonSchemaError: "typert tool schema: unsupported selected tuple type"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 465, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/adapters/dsh-host.ts", "line": 135, "column": 9 }
       },
       "trash/removeFromTrash": {
         service: "trash",
@@ -21266,7 +21266,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_removeFromTrash_result$schema,
           jsonSchema: { "type": "boolean" }
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 237, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/adapters/dsh-host.ts", "line": 113, "column": 9 }
       },
       "trash/restoreSession": {
         service: "trash",
@@ -21296,7 +21296,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_restoreSession_result$schema,
           jsonSchemaError: "typert tool schema: unsupported void value"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 210, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/adapters/dsh-host.ts", "line": 107, "column": 9 }
       },
       "trash/trashSession": {
         service: "trash",
@@ -21326,7 +21326,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           create: d_trash_trash_trashSession_result$schema,
           jsonSchemaError: "typert tool schema: unsupported void value"
         },
-        sourceLocation: { "file": "packages/trash/src/index.ts", "line": 178, "column": 9 }
+        sourceLocation: { "file": "packages/trash/src/adapters/dsh-host.ts", "line": 101, "column": 9 }
       }
     }
   }, external_exports);

@@ -32,7 +32,7 @@ module.exports = async (installed, emit) => {
     return module.exports
   }
   const { SessionWriteLease } = load(source)
-  const { acquireWriteLease } = await import('../dist/write-lease.js')
+  const { acquireWriteLease } = await import('../dist/adapters/os/write-lease.js')
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trash-lease-probe-')))
   let official, plugin
   try {

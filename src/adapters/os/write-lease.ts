@@ -3,10 +3,8 @@ import { lstat, open } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 
-export interface WriteLease {
-  verify(): Promise<void>
-  release(): Promise<void>
-}
+export type { WriteLease } from '../../core/ports.js'
+import type { WriteLease } from '../../core/ports.js'
 
 /** Exactly the JSONL backend's Win32 namespace and path normalization. */
 export const semaphoreName = (path: string): string =>

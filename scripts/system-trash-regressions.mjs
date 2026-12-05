@@ -3,8 +3,8 @@ import { lstat, mkdir, open, readFile, readdir, rename, rm, symlink, writeFile }
 import { constants } from 'node:fs'
 import { join } from 'node:path'
 import { fixture } from './phase4-fixture.mjs'
-import { NativeSystemTrash, requireSameDevice } from '../dist/system-trash.js'
-import { acquireWriteLease } from '../dist/write-lease.js'
+import { NativeSystemTrash, requireSameDevice } from '../dist/adapters/os/system-trash.js'
+import { acquireWriteLease } from '../dist/adapters/os/write-lease.js'
 
 let passed = 0
 async function test(name, run) {
@@ -30,7 +30,7 @@ const legacy = async (f, { moved = true, deleting = false, logsDeleted = false }
   const target = join(staging, 'a-legacy')
   if (moved) await rename(source, target)
   const intent = { source, target, dev: String(identity.dev), ino: String(identity.ino), deleting, logsDeleted }
-  const table = (await f.trash.domain()).table('trash')
+  const table = (await f.trash.core.domain()).table('trash')
   await table.put('a', { ...table.get('a'), purge: intent })
   return { target, table }
 }
@@ -69,8 +69,8 @@ await test('failed move preserves source and receipt, then retries through the f
 
 for (const moved of [false, true]) await test(`restart after ${moved ? 'move before acknowledgement' : 'intent before move'} uses source presence`, async f => {
   await f.create()
-  const original = f.trash.purger.systemTrash.move.bind(f.trash.purger.systemTrash)
-  f.trash.purger.systemTrash.move = async (...args) => {
+  const original = f.trash.core.purger.systemTrash.move.bind(f.trash.core.purger.systemTrash)
+  f.trash.core.purger.systemTrash.move = async (...args) => {
     if (moved) await original(...args)
     throw new Error('simulated process interruption')
   }
@@ -103,7 +103,7 @@ await test('source replacement after interrupted intent is retained for diagnosi
 
 await test('adapter claiming success while source exists cannot clear records', async f => {
   await f.create()
-  f.trash.purger.systemTrash.move = async (_, __, recheck) => { await recheck() }
+  f.trash.core.purger.systemTrash.move = async (_, __, recheck) => { await recheck() }
   await assert.rejects(f.trash.removeFromTrash('a'), /did not remove the source/)
   assert.ok(f.medium.get('a').purge); assert.ok(f.archived.has('a')); assert.ok(f.members.has('a'))
 })
@@ -119,8 +119,8 @@ for (const moved of [false, true]) await test(`legacy receipt ${moved ? 'in stag
 await test('legacy moving receipt survives move-before-acknowledgement failure', async f => {
   await f.create()
   const { target } = await legacy(f)
-  const original = f.trash.purger.systemTrash.move.bind(f.trash.purger.systemTrash)
-  f.trash.purger.systemTrash.move = async (...args) => { await original(...args); throw new Error('lost acknowledgement') }
+  const original = f.trash.core.purger.systemTrash.move.bind(f.trash.core.purger.systemTrash)
+  f.trash.core.purger.systemTrash.move = async (...args) => { await original(...args); throw new Error('lost acknowledgement') }
   assert.equal(await f.trash.removeFromTrash('a'), true)
   assert.ok(f.logs.some(row => row.stage === 'recovery' && row.result === 'failed'))
   await absent(target)
@@ -171,7 +171,7 @@ if (process.platform === 'darwin') await test('macOS native exclusive rename use
   const home = join(f.home, 'synthetic-user')
   await mkdir(home)
   let opened = 0
-  f.trash.purger.systemTrash = new NativeSystemTrash('darwin', () => home, undefined, {
+  f.trash.core.purger.systemTrash = new NativeSystemTrash('darwin', () => home, undefined, {
     openDirectory: async (path, flags) => { opened++; return open(path, flags) },
   })
   await f.trash.removeFromTrash('a')
@@ -190,7 +190,7 @@ if (process.platform === 'darwin') {
     await writeFile(join(source, 'nested', '中文 payload.bin'), Buffer.from([0, 1, 255, 10]))
     const before = await payloadTree(source), identity = await lstat(source, { bigint: true })
     let opened = 0
-    f.trash.purger.systemTrash = new NativeSystemTrash('darwin', () => home, undefined, {
+    f.trash.core.purger.systemTrash = new NativeSystemTrash('darwin', () => home, undefined, {
       async openDirectory(path, flags) {
         opened++
         assert.equal(path, join(home, '.Trash'))
@@ -232,14 +232,14 @@ if (process.platform === 'darwin') {
     const home = join(f.home, 'synthetic-user'); await mkdir(home)
     const source = f.directory('a'), before = await payloadTree(source)
     const native = new NativeSystemTrash('darwin', () => home, undefined, { openDirectory: deniedOpen() })
-    f.trash.purger.systemTrash = { move: (source, identity, recheck) => native.move(source, identity, async () => {
+    f.trash.core.purger.systemTrash = { move: (source, identity, recheck) => native.move(source, identity, async () => {
       await recheck(); throw Error('fallback final gate failed')
     }) }
     await assert.rejects(f.trash.removeFromTrash('a'), /fallback final gate failed/)
     assert.ok(f.medium.get('a').purge.moving); assert.ok(f.archived.has('a')); assert.ok(f.members.has('a'))
     assert.deepEqual(await payloadTree(source), before)
     assert.deepEqual(await readdir(join(home, '.Trash')), [])
-    f.trash.purger.systemTrash = native
+    f.trash.core.purger.systemTrash = native
     assert.equal(await f.trash.removeFromTrash('a'), true)
     await absent(source)
     const [name] = await readdir(join(home, '.Trash'))
