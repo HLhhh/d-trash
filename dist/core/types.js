@@ -1,3 +1,5 @@
+// Wire interfaces retain field names/mutability; public readonly Error fields are final-style contracts.
+// Public text constants retain their exact literal types so generated declarations do not widen.
 /** Stable wire marker: Typert preserves error messages, not custom properties. */
 export var TrashErrorCode;
 (function (TrashErrorCode) {

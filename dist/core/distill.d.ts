@@ -33,7 +33,7 @@ export declare function abortable<T>(job: Promise<T>, signal: AbortSignal): Prom
 /** Re-evaluate the nearest existing parent before any directory creation.
  * A rejected path is only reported; never guess which directories to remove.
  */
-export declare function validateOutputParent(directory: string, protectedHome?: string, requireExisting?: boolean): Promise<void>;
+export declare function validateOutputParent(directory: string, protectedHome?: string, isExistingRequired?: boolean): Promise<void>;
 /** Initial selection only; every candidate keeps the same canonical/home gates. */
 export declare function selectDistillDirectory(source: DistillSource, configured?: string): Promise<string>;
 /** In-session question + artifact lifecycle. No marker/Workspace write APIs. */
@@ -47,6 +47,8 @@ export declare class SessionDistiller {
     private readonly readTranscript?;
     private readonly stop;
     constructor(read: DistillReader, resolveAgent: ResolveAgent, directory?: string, timeoutMs?: number, writeArtifact?: ArtifactWriter, llm?: DistillLlm | undefined, readTranscript?: TranscriptReader | undefined);
+    private readFallbackTranscript;
+    private getLlm;
     dispose(): void;
     run(id: SessionId): Promise<DistillResult>;
 }

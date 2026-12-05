@@ -1,3 +1,4 @@
+// STYLE.md exception: Promise/async-await and generic types retain the existing asynchronous contracts.
 import { mkdir, lstat, open, realpath, unlink } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -7,7 +8,7 @@ export class DistillError extends Error {
     stage;
     mode;
     constructor(stage, id, reason, mode) {
-        super(`Distill [${stage}] (${id})${mode ? ` [mode=${mode}]` : ''}: ${reason instanceof Error ? reason.message : String(reason)}`, { cause: reason });
+        super(`Distill [${stage}] (${id})${getModeDescription(mode)}: ${describeError(reason)}`, { cause: reason });
         this.stage = stage;
         this.mode = mode;
     }
@@ -15,36 +16,57 @@ export class DistillError extends Error {
 /** Keep diagnostic messages/causes; discard body-bearing fields and echoed payloads. */
 export function distillFailureReason(error) {
     const seen = new Set(), messages = [], payloads = new Set();
-    const collectPayload = (value, visited = new Set()) => {
-        if (visited.has(value))
+    function collectPayload(value, visited = new Set()) {
+        if (visited.has(value)) {
             return;
+        }
         visited.add(value);
-        if (typeof value === 'string' && value.trim())
+        if (typeof value === 'string' && value.trim()) {
             payloads.add(value);
+        }
         else if (value && typeof value === 'object') {
             for (const property of Object.values(Object.getOwnPropertyDescriptors(value))) {
-                if ('value' in property)
+                if ('value' in property) {
                     collectPayload(property.value, visited);
+                }
             }
         }
-    };
+    }
     let value = error;
     while (value !== undefined && !seen.has(value)) {
         seen.add(value);
-        const object = value !== null && typeof value === 'object' ? value : undefined;
-        if (object)
+        let object;
+        if (isErrorObject(value)) {
+            object = value;
+        }
+        if (object) {
             for (const [key, property] of Object.entries(Object.getOwnPropertyDescriptors(object))) {
-                if (/^(transcript|summary|prompt|response|body|content|credential|apiKey|token)$/i.test(key) && 'value' in property)
+                if (/^(transcript|summary|prompt|response|body|content|credential|apiKey|token)$/i.test(key) && 'value' in property) {
                     collectPayload(property.value);
+                }
             }
+        }
         try {
-            messages.push(typeof object?.message === 'string' ? object.message : typeof value === 'string' ? value : 'Unknown distillation error');
+            if (object !== null && object !== undefined && typeof object.message === 'string') {
+                messages.push(object.message);
+            }
+            else if (typeof value === 'string') {
+                messages.push(value);
+            }
+            else {
+                messages.push('Unknown distillation error');
+            }
         }
         catch {
             messages.push('Error message unavailable');
         }
         try {
-            value = object?.cause;
+            if (object !== null && object !== undefined) {
+                value = object.cause;
+            }
+            else {
+                value = undefined;
+            }
         }
         catch {
             messages.push('Error cause unavailable');
@@ -53,13 +75,15 @@ export function distillFailureReason(error) {
     }
     const normalized = [];
     for (let message of messages) {
-        for (const payload of [...payloads].sort((a, b) => b.length - a.length))
+        for (const payload of [...payloads].sort((a, b) => b.length - a.length)) {
             message = message.split(payload).join('[body omitted]');
+        }
         // A provider may append labelled text or a Markdown/transcript block to its diagnosis.
         message = message.replace(/\b(?:transcript|summary|prompt|response\s*body|body|content|credential|api[_ -]?key|token)\s*[:=][\s\S]*/gi, '[body omitted]')
             .replace(/\r?\n(?=(?:#{1,6}\s|```|(?:user|assistant|system)\s*:))[\s\S]*/gi, ' [body block omitted]');
-        if (!normalized.some(previous => previous.includes(message)))
+        if (!normalized.some((previous) => previous.includes(message))) {
             normalized.push(message);
+        }
     }
     return normalized.join('; cause: ') || 'Unknown distillation error';
 }
@@ -71,24 +95,26 @@ export async function abortable(job, signal) {
     }
     let listener;
     const aborted = new Promise((_, reject) => {
-        listener = () => reject(signal.reason);
+        listener = function rejectAborted() { reject(signal.reason); };
         signal.addEventListener('abort', listener, { once: true });
     });
     try {
         return await Promise.race([job, aborted]);
     }
     finally {
-        signal.removeEventListener('abort', listener);
+        if (listener !== undefined) {
+            signal.removeEventListener('abort', listener);
+        }
     }
 }
-const within = (parent, child) => {
+function isWithin(parent, child) {
     const tail = relative(parent, child);
     return !tail || (!tail.startsWith(`..${sep}`) && tail !== '..' && !isAbsolute(tail));
-};
+}
 /** Re-evaluate the nearest existing parent before any directory creation.
  * A rejected path is only reported; never guess which directories to remove.
  */
-export async function validateOutputParent(directory, protectedHome, requireExisting = false) {
+export async function validateOutputParent(directory, protectedHome, isExistingRequired = false) {
     let parent = directory;
     for (;;) {
         try {
@@ -96,30 +122,41 @@ export async function validateOutputParent(directory, protectedHome, requireExis
             break;
         }
         catch (error) {
-            if (requireExisting || error.code !== 'ENOENT')
+            if (isExistingRequired || getErrorCode(error) !== 'ENOENT') {
                 throw error;
+            }
             const upper = resolve(parent, '..');
-            if (upper === parent)
+            if (upper === parent) {
                 throw error;
+            }
             parent = upper;
         }
     }
-    if (await realpath(parent) !== parent || !(await lstat(parent)).isDirectory())
+    if (await realpath(parent) !== parent || !(await lstat(parent)).isDirectory()) {
         throw new Error('Output parent must be a canonical directory');
-    if (protectedHome && (within(protectedHome, directory) || within(protectedHome, parent)))
+    }
+    if (protectedHome && (isWithin(protectedHome, directory) || isWithin(protectedHome, parent))) {
         throw new Error('Output must be outside the DSH persistence home');
+    }
 }
 /** Initial selection only; every candidate keeps the same canonical/home gates. */
 export async function selectDistillDirectory(source, configured = '') {
-    const candidates = configured ? [configured] : source.cwd && isAbsolute(source.cwd)
-        ? [join(source.cwd, 'd-trash-distill')] : [];
-    if (source.protectedHome)
+    const candidates = [];
+    if (configured) {
+        candidates.push(configured);
+    }
+    else if (source.cwd && isAbsolute(source.cwd)) {
+        candidates.push(join(source.cwd, 'd-trash-distill'));
+    }
+    if (source.protectedHome) {
         candidates.push(join(dirname(source.protectedHome), 'd-trash-distill'));
+    }
     const failures = [];
     for (const candidate of candidates) {
         try {
-            if (!isAbsolute(candidate))
+            if (!isAbsolute(candidate)) {
                 throw new Error('distillDir must be an absolute path');
+            }
             const directory = resolve(candidate);
             await validateOutputParent(directory, source.protectedHome);
             return directory;
@@ -140,7 +177,7 @@ export class SessionDistiller {
     llm;
     readTranscript;
     stop = new AbortController();
-    constructor(read, resolveAgent, directory = '', timeoutMs = 300_000, writeArtifact = (handle, content, signal) => handle.writeFile(content, { encoding: 'utf8', signal }), llm, readTranscript) {
+    constructor(read, resolveAgent, directory = '', timeoutMs = 300000, writeArtifact = writeDefaultArtifact, llm, readTranscript) {
         this.read = read;
         this.resolveAgent = resolveAgent;
         this.directory = directory;
@@ -149,23 +186,41 @@ export class SessionDistiller {
         this.llm = llm;
         this.readTranscript = readTranscript;
     }
+    readFallbackTranscript(id, signal, exclusions) {
+        if (this.readTranscript !== null && this.readTranscript !== undefined) {
+            return this.readTranscript(id, signal, exclusions);
+        }
+        throw new TypeError('this.readTranscript is not a function');
+    }
+    getLlm() {
+        if (this.llm !== null && this.llm !== undefined) {
+            return this.llm;
+        }
+        if (this.llm === null) {
+            throw new TypeError("Cannot read properties of null (reading 'summarize')");
+        }
+        throw new TypeError("Cannot read properties of undefined (reading 'summarize')");
+    }
     dispose() { this.stop.abort(new Error('Trash Host is unloading')); }
     async run(id) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(new Error('Distillation timed out')), this.timeoutMs);
         timer.unref();
-        const stopping = () => controller.abort(this.stop.signal.reason);
+        const stopSignal = this.stop.signal;
+        function stopping() { controller.abort(stopSignal.reason); }
         this.stop.signal.addEventListener('abort', stopping, { once: true });
-        if (this.stop.signal.aborted)
+        if (this.stop.signal.aborted) {
             stopping();
+        }
         const signal = controller.signal;
         let stage = 'read';
         let mode;
         try {
             signal.throwIfAborted();
             const source = await abortable(this.read(id, signal), signal);
-            if (source.id !== id)
+            if (source.id !== id) {
                 throw new Error('Reader returned a different session');
+            }
             stage = 'path';
             const directory = await selectDistillDirectory(source, this.directory);
             stage = 'resolve';
@@ -173,13 +228,15 @@ export class SessionDistiller {
             try {
                 found = await abortable(Promise.resolve().then(() => this.resolveAgent(id)), signal);
                 signal.throwIfAborted();
-                if ('error' in found)
+                if ('error' in found) {
                     throw found.error;
+                }
             }
             catch (error) {
                 signal.throwIfAborted();
-                if (!this.llm || !this.readTranscript)
+                if (!this.llm || !this.readTranscript) {
                     throw error;
+                }
                 mode = 'llm';
             }
             let body = '', provider, model, requestId;
@@ -187,8 +244,11 @@ export class SessionDistiller {
             let exclusions;
             if (mode !== 'llm') {
                 mode = 'session';
-                const agent = found && 'agent' in found ? found.agent : undefined;
-                if (!agent || agent.session?.id !== id || !agent.options || !agent.ctx || !agent.inbox || typeof agent.send !== 'function') {
+                let agent;
+                if (found && 'agent' in found) {
+                    agent = found.agent;
+                }
+                if (!agent || (agent.session === null || agent.session === undefined || agent.session.id !== id) || !agent.options || !agent.ctx || !agent.inbox || typeof agent.send !== 'function') {
                     throw new Error('Session controller did not resolve an Agent for this session');
                 }
                 stage = 'turn';
@@ -201,8 +261,9 @@ export class SessionDistiller {
                     model = agent.options.model;
                 }
                 catch (error) {
-                    if (signal.aborted || !(error instanceof DistillTurnError) || !error.fallback || !this.llm || !this.readTranscript)
+                    if (signal.aborted || !(error instanceof DistillTurnError) || !error.fallback || !this.llm || !this.readTranscript) {
                         throw error;
+                    }
                     exclusions = error.fallback;
                     mode = 'llm';
                 }
@@ -211,20 +272,25 @@ export class SessionDistiller {
                 stage = 'llm/transcript';
                 await validateOutputParent(directory, source.protectedHome);
                 signal.throwIfAborted();
-                const compressed = compressTranscript(await abortable(this.readTranscript(id, signal, exclusions), signal), exclusions);
+                const compressed = compressTranscript(await abortable(this.readFallbackTranscript(id, signal, exclusions), signal), exclusions);
                 transcript = compressed.stats;
                 signal.throwIfAborted();
                 stage = 'llm';
                 await validateOutputParent(directory, source.protectedHome);
                 signal.throwIfAborted();
-                const summary = await abortable(this.llm.summarize(compressed.text, signal), signal);
+                const summary = await abortable(this.getLlm().summarize(compressed.text, signal), signal);
                 signal.throwIfAborted();
                 body = summary.body.trim();
                 provider = summary.provider;
                 model = summary.model;
                 validateSummary(body);
             }
-            stage = mode === 'llm' ? 'llm/write' : 'write';
+            if (mode === 'llm') {
+                stage = 'llm/write';
+            }
+            else {
+                stage = 'write';
+            }
             signal.throwIfAborted();
             // The answer may take minutes: do not reuse the earlier path check.
             await validateOutputParent(directory, source.protectedHome);
@@ -241,14 +307,15 @@ export class SessionDistiller {
                 handle = await open(file, 'wx', 0o600);
             }
             catch (error) {
-                if (error.code !== 'EEXIST')
+                if (getErrorCode(error) !== 'EEXIST') {
                     throw error;
+                }
                 file = join(directory, `${stem}-${randomUUID()}-distill.md`);
                 handle = await open(file, 'wx', 0o600);
             }
             try {
                 signal.throwIfAborted();
-                await this.writeArtifact(handle, `# Session distillation\n\n- Session ID: ${JSON.stringify(id)}\n- Title: ${JSON.stringify(source.title)}\n- Session time: ${new Date(source.createdAt).toISOString()}\n- Generated at: ${now}\n- Mode: ${mode}\n- Source: ${mode === 'session' ? 'Source session question and answer' : 'Plugin LLM fallback (filtered transcript)'}\n- Provider: ${JSON.stringify(provider ?? 'unknown (host selected)')}\n- Model: ${JSON.stringify(model ?? 'unknown (host selected)')}\n- Transcript compression: ${transcript ? JSON.stringify(transcript) : 'not applicable (source session context)'}\n- Request ID: ${requestId ?? 'not applicable (llm)'}\n- Distillation type: session core\n\n${body}\n`, signal);
+                await this.writeArtifact(handle, `# Session distillation\n\n- Session ID: ${JSON.stringify(id)}\n- Title: ${JSON.stringify(source.title)}\n- Session time: ${new Date(source.createdAt).toISOString()}\n- Generated at: ${now}\n- Mode: ${mode}\n- Source: ${getArtifactSource(mode)}\n- Provider: ${JSON.stringify(getSelectedName(provider))}\n- Model: ${JSON.stringify(getSelectedName(model))}\n- Transcript compression: ${getTranscriptDescription(transcript)}\n- Request ID: ${getRequestDescription(requestId)}\n- Distillation type: session core\n\n${body}\n`, signal);
                 signal.throwIfAborted();
                 await handle.close();
                 signal.throwIfAborted();
@@ -268,4 +335,62 @@ export class SessionDistiller {
             this.stop.signal.removeEventListener('abort', stopping);
         }
     }
+}
+/** Type guard exception: a non-nullish JavaScript value permits property lookup,
+ * including boxed primitives. Do not probe `code` here: preserve getters and lookup order.
+ */
+function isErrorPropertyReceiver(error) {
+    return error !== null && error !== undefined;
+}
+function getErrorCode(error) {
+    if (isErrorPropertyReceiver(error)) {
+        return error.code;
+    }
+    if (error === null) {
+        throw new TypeError("Cannot read properties of null (reading 'code')");
+    }
+    throw new TypeError("Cannot read properties of undefined (reading 'code')");
+}
+/** Type guard exception: the former structural annotation did not inspect properties. */
+function isErrorObject(value) {
+    return value !== null && typeof value === 'object';
+}
+function writeDefaultArtifact(handle, content, signal) {
+    return handle.writeFile(content, { encoding: 'utf8', signal });
+}
+function getArtifactSource(mode) {
+    if (mode === 'session') {
+        return 'Source session question and answer';
+    }
+    return 'Plugin LLM fallback (filtered transcript)';
+}
+function getSelectedName(value) {
+    if (value !== null && value !== undefined) {
+        return value;
+    }
+    return 'unknown (host selected)';
+}
+function getTranscriptDescription(transcript) {
+    if (transcript) {
+        return JSON.stringify(transcript);
+    }
+    return 'not applicable (source session context)';
+}
+function getRequestDescription(requestId) {
+    if (requestId !== null && requestId !== undefined) {
+        return requestId;
+    }
+    return 'not applicable (llm)';
+}
+function describeError(error) {
+    if (error instanceof Error) {
+        return error.message;
+    }
+    return String(error);
+}
+function getModeDescription(mode) {
+    if (mode) {
+        return ` [mode=${mode}]`;
+    }
+    return '';
 }

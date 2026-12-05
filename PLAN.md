@@ -796,3 +796,12 @@ src/
 ### 明确不做
 
 - 不抽成独立 npm 库/多仓库；不引入新的运行时依赖；不改变任何领域语义、Remote 数量、存储 schema 或 UI；不追求 core 完全零 DSH 类型依赖（用户确认保留类型）。
+
+
+### Java 风味风格化 — 已交付（2026-12-05，隔离验收）
+
+- **目标/范围**：按 `STYLE.md` 风格化 `src/core/` 全部 9 个文件，让类型、访问控制、空值与错误路径可直接阅读；属于第 6 期内部维护，不新增功能。
+- **做法**：字段/参数/返回值显式类型，类成员显式访问控制；展开可选链、空值合并、类型断言、非空断言和三元表达式；提取命名函数、Optional 式访问方法与类型守卫，私有布尔字段采用 `isXxx`/`hasXxx`，局部归档快照名保留以兼容原变异测试锚点。既有可序列化 wire 字段及 Error 的公开 readonly 契约保留；`ports.ts` 的 readonly、类型守卫、泛型与 Promise/async 例外有注释，公开文本常量保留原字面量类型，避免放宽声明。
+- **零行为边界**：保持空值与 truthy 判断区别、错误 message/cause/code、数据对象展开顺序、`this` 接收者、await/Promise 队列时序与清理顺序；空句柄的既有 `await undefined` 保留。Host/Remote/存储 schema/locale/版本及公共入口不变，adapters 与测试语义不变；源码重建 `dist/core/`。
+- **验收标准/记录**：本轮 build、带 pack 清单的全套 `npm test`（103 组提炼、11 组可追溯审计及其它套件）、无 profile 的安装版 rc.5 discovery、10/10 隔离 Electron E2E、pack dry-run/120 项资源核验均通过；AST 核对 9 文件禁用语法及三元均为 0，字段/参数/返回值类型与访问控制显式，公开声明契约一致。具体命令、结果与边界记录于本地 `CODEX_JAVA_STYLE.md`。
+- **明确不做**：不改 adapters/公共入口/测试行为，不引入依赖、功能或新 schema，不 install_bundle，不改 DSH 核心/profile，不操作真实会话/真实系统回收站；Windows 原生、GUI/live Agent/真实模型质量不由本轮隔离验证替代。

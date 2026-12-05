@@ -17,6 +17,8 @@
 
 ### Changed
 
+- 回收、恢复、移入系统回收站与提炼保持既有行为，全部 core 代码改为显式类型、访问控制、判空与命名辅助方法的 Java 风味 TypeScript。公共契约、错误文案与异步顺序不变；通过 build、103 组提炼及全套回归、隔离 discovery/Electron E2E 与 pack 检查验证，不写真实 profile/会话。
+
 - 回收、恢复、移入系统回收站与提炼在内部 core/adapters 分层后保持既有行为和公共入口。Host 改经类型端口委托核心，构建/打包路径与回归 fixture 同步新目录。103 组提炼、全套回归、安装版 rc.5 discovery 和 10 项隔离 Electron E2E 通过；不写真实 profile/会话，版本/schema/locale 不变。Windows 原生、GUI 与真实模型验收仍单独保留。
 
 - 用户现在可在 PLAN 查看已复核的需求→实现偏差与原因，双语用法同步收进前三选、源会话问答或自动只读 LLM 兜底、无 agent 选择器或 compaction 调用、ID 复制及 Windows 系统回收站拒绝。专门的 skill/需求产出与真实模型成本/质量验收仍不在当前交付内；本次仅改文档，以 build/test 确认无影响。

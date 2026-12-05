@@ -7,7 +7,7 @@ export declare const SESSION_LOCK_BUSY_PREFIX = "[D_TRASH_SESSION_LOCK_BUSY] ";
 export declare const DEFERRED_PREFIX = "[D_TRASH_DEFERRED] ";
 /** Queue acknowledgement travels through the existing Remote error channel. */
 export declare class DeferredError extends Error {
-    readonly code = TrashErrorCode.Deferred;
+    readonly code: TrashErrorCode.Deferred;
     constructor(reason: string, cause: unknown);
 }
 /** Plugin-owned marker; session logs remain owned by DSH. */

@@ -1,3 +1,4 @@
+// STYLE.md exception: Promise/async-await and generic types retain the existing asynchronous contracts.
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
@@ -16,21 +17,24 @@ export class DistillFilesCatalog {
         this.discover = discover;
         this.warning = warning;
     }
-    async registry(create) {
+    async registry(isCreating) {
         const home = await this.home();
-        if (await realpath(home) !== home || !(await lstat(home)).isDirectory())
+        if (await realpath(home) !== home || !(await lstat(home)).isDirectory()) {
             throw new Error('Unsafe distill catalog home');
+        }
         const logs = join(home, 'logs');
-        if (create)
+        if (isCreating) {
             await mkdir(logs, { recursive: true, mode: 0o700 });
-        if (await realpath(logs) !== logs || !(await lstat(logs)).isDirectory())
+        }
+        if (await realpath(logs) !== logs || !(await lstat(logs)).isDirectory()) {
             throw new Error('Unsafe distill catalog directory');
+        }
         const path = join(logs, 'trash-distill-directories.jsonl');
-        const handle = await open(path, (create ? constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND : constants.O_RDONLY)
-            | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK), 0o600);
+        const handle = await open(path, getCatalogFlags(isCreating), 0o600);
         try {
-            if (!(await handle.stat()).isFile() || await realpath(path) !== path)
+            if (!(await handle.stat()).isFile() || await realpath(path) !== path) {
                 throw new Error('Unsafe distill catalog file');
+            }
             return { handle, home };
         }
         catch (error) {
@@ -68,8 +72,9 @@ export class DistillFilesCatalog {
                 for (const line of (await registry.handle.readFile('utf8')).split('\n').filter(Boolean)) {
                     try {
                         const record = JSON.parse(line);
-                        if (!record || typeof record !== 'object' || !('directory' in record) || typeof record.directory !== 'string' || !isAbsolute(record.directory))
+                        if (!record || typeof record !== 'object' || !('directory' in record) || typeof record.directory !== 'string' || !isAbsolute(record.directory)) {
                             throw new Error('Invalid catalog record');
+                        }
                         directories.set(resolve(record.directory), home);
                     }
                     catch {
@@ -82,26 +87,34 @@ export class DistillFilesCatalog {
             }
         }
         catch (error) {
-            if (error.code !== 'ENOENT')
+            if (getErrorCode(error) !== 'ENOENT') {
                 warnings.push('Could not read distill directory catalog');
+            }
         }
         try {
-            home ??= await this.home();
+            if (home === null || home === undefined) {
+                home = await this.home();
+            }
         }
         catch { /* each discovered directory has its validated home */ }
-        if (home)
+        if (home) {
             directories.set(join(dirname(home), 'd-trash-distill'), home);
+        }
         if (this.configured) {
-            if (!isAbsolute(this.configured))
+            if (!isAbsolute(this.configured)) {
                 warnings.push('distillDir must be an absolute path');
-            else if (home)
+            }
+            else if (home) {
                 directories.set(resolve(this.configured), home);
-            else
+            }
+            else {
                 warnings.push('Cannot validate distillDir without a stat-derived home');
+            }
         }
         try {
-            for (const entry of await this.discover())
+            for (const entry of await this.discover()) {
                 directories.set(entry.directory, entry.protectedHome);
+            }
         }
         catch {
             warnings.push('Could not discover all session output directories');
@@ -111,33 +124,37 @@ export class DistillFilesCatalog {
             try {
                 await validateOutputParent(directory, protectedHome, true);
                 for (const entry of await readdir(directory, { withFileTypes: true })) {
-                    if (!entry.isFile() || !entry.name.endsWith('-distill.md'))
+                    if (!entry.isFile() || !entry.name.endsWith('-distill.md')) {
                         continue;
+                    }
                     const path = join(directory, entry.name);
                     let handle;
                     try {
-                        handle = await open(path, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK));
-                        if (!(await handle.stat()).isFile() || await realpath(path) !== path)
+                        handle = await open(path, constants.O_RDONLY | getPlatformFlags());
+                        if (!(await handle.stat()).isFile() || await realpath(path) !== path) {
                             throw new Error('Not a canonical regular artifact');
+                        }
                         // Stop at the header boundary; never return Markdown body text.
                         const stream = handle.createReadStream({ autoClose: false });
                         const lines = createInterface({ input: stream, crlfDelay: Infinity });
                         const fields = new Map();
-                        let first = true, headerComplete = false;
+                        let isFirst = true, isHeaderComplete = false;
                         try {
                             for await (const line of lines) {
-                                if (first) {
-                                    first = false;
-                                    if (line !== '# Session distillation')
+                                if (isFirst) {
+                                    isFirst = false;
+                                    if (line !== '# Session distillation') {
                                         break;
+                                    }
                                 }
                                 if (line === '- Distillation type: session core') {
-                                    headerComplete = true;
+                                    isHeaderComplete = true;
                                     break;
                                 }
                                 for (const name of ['Session ID', 'Mode', 'Generated at', 'Transcript compression']) {
-                                    if (line.startsWith(`- ${name}: `))
+                                    if (line.startsWith(`- ${name}: `)) {
                                         fields.set(name, line.slice(name.length + 4));
+                                    }
                                 }
                             }
                         }
@@ -145,20 +162,24 @@ export class DistillFilesCatalog {
                             lines.close();
                             stream.destroy();
                         }
-                        if (!headerComplete)
+                        if (!isHeaderComplete) {
                             continue;
-                        const field = (name) => fields.get(name);
+                        }
+                        function field(name) { return fields.get(name); }
                         const mode = field('Mode'), generatedAt = field('Generated at');
-                        if ((mode !== 'session' && mode !== 'llm') || !generatedAt || !Number.isFinite(Date.parse(generatedAt)))
+                        if ((mode !== 'session' && mode !== 'llm') || !generatedAt || !Number.isFinite(Date.parse(generatedAt))) {
                             continue;
-                        const sessionId = JSON.parse(field('Session ID') ?? 'null');
-                        if (typeof sessionId !== 'string')
+                        }
+                        const sessionId = JSON.parse(getJsonField(fields, 'Session ID'));
+                        if (typeof sessionId !== 'string') {
                             continue;
+                        }
                         let transcript = null;
                         if (mode === 'llm') {
-                            const value = JSON.parse(field('Transcript compression') ?? 'null');
-                            if (!value || typeof value !== 'object' || !['originalMessages', 'textMessages', 'retainedMessages', 'omittedOldest', 'truncatedMessages', 'inputChars'].every(key => key in value && Number.isSafeInteger(value[key]) && Number(value[key]) >= 0) || !('truncated' in value) || typeof value.truncated !== 'boolean')
+                            const value = JSON.parse(getJsonField(fields, 'Transcript compression'));
+                            if (!isTranscriptStats(value)) {
                                 throw new Error('Invalid artifact statistics');
+                            }
                             transcript = value;
                         }
                         files.push({ path, name: basename(path), generatedAt, sessionId, mode, transcript });
@@ -167,15 +188,70 @@ export class DistillFilesCatalog {
                         warnings.push(`Could not read artifact metadata: ${path}`);
                     }
                     finally {
-                        await handle?.close();
+                        let closing;
+                        if (handle !== null && handle !== undefined) {
+                            closing = handle.close();
+                        }
+                        await closing;
                     }
                 }
             }
             catch (error) {
-                if (error.code !== 'ENOENT')
+                if (getErrorCode(error) !== 'ENOENT') {
                     warnings.push(`Could not scan distill directory: ${directory}`);
+                }
             }
         }
         return { files: files.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt) || a.path.localeCompare(b.path)), warnings };
     }
+}
+/** Type guard exception: a non-nullish JavaScript value permits property lookup,
+ * including boxed primitives. Do not probe `code` here: preserve getters and lookup order.
+ */
+function isErrorPropertyReceiver(error) {
+    return error !== null && error !== undefined;
+}
+function getErrorCode(error) {
+    if (isErrorPropertyReceiver(error)) {
+        return error.code;
+    }
+    if (error === null) {
+        throw new TypeError("Cannot read properties of null (reading 'code')");
+    }
+    throw new TypeError("Cannot read properties of undefined (reading 'code')");
+}
+function getJsonField(fields, name) {
+    const value = fields.get(name);
+    if (value !== null && value !== undefined) {
+        return value;
+    }
+    return 'null';
+}
+/** Type guard exception: preserve the existing metadata validation and order. */
+function isTranscriptStats(value) {
+    if (!value || typeof value !== 'object') {
+        return false;
+    }
+    if (!['originalMessages', 'textMessages', 'retainedMessages', 'omittedOldest', 'truncatedMessages', 'inputChars'].every((key) => hasStatistic(value, key) && Number.isSafeInteger(value[key]) && Number(value[key]) >= 0)) {
+        return false;
+    }
+    return 'truncated' in value && typeof value.truncated === 'boolean';
+}
+/** Dynamic-key type guard is required for parsed JSON; it performs the same `in` check. */
+function hasStatistic(value, key) { return key in value; }
+function getCatalogFlags(isCreating) {
+    let flags;
+    if (isCreating) {
+        flags = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND;
+    }
+    else {
+        flags = constants.O_RDONLY;
+    }
+    return flags | getPlatformFlags();
+}
+function getPlatformFlags() {
+    if (process.platform === 'win32') {
+        return 0;
+    }
+    return constants.O_NOFOLLOW | constants.O_NONBLOCK;
 }

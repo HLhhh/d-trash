@@ -16,9 +16,9 @@ export declare class TrashCore {
     private readonly sessions;
     private readonly writes;
     private boundary;
-    private stopped;
+    private isStopped;
     private startupTimer?;
-    private startupStarted;
+    private isStartupStarted;
     private readonly startupSettled;
     constructor(ports: TrashPorts, config: {
         distillDir: string;
@@ -60,7 +60,10 @@ export declare class TrashCore {
      */
     private notifyRemoved;
     /** Reconcile normal markers; retain purge receipts as retryable diagnostics. */
-    listTrash(): Promise<Array<[SessionId, TrashRecord]>>;
+    listTrash(): Promise<Array<[
+        SessionId,
+        TrashRecord
+    ]>>;
     private domain;
     /** Register synchronously so later calls cannot overtake an awaiting job. */
     private forSession;

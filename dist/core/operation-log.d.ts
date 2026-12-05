@@ -10,7 +10,7 @@ export interface OperationRecord {
     reason: string | null;
 }
 export declare const MAX_BYTES: number;
-export declare const KEEP = 3;
+export declare const KEEP: 3;
 /** Best effort only: neither discovery, I/O, nor the fallback logger may throw. */
 export declare class OperationLog implements OperationLogSink {
     private readonly locateHome;

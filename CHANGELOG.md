@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Trash, restore, system-trash moves and distillation retain their behavior while all core code adopts explicit Java-style TypeScript types, access control, null checks and named helpers. Public contracts, error messages and asynchronous ordering stay unchanged; build, all 103 distillation groups/full regressions, isolated discovery/Electron E2E and pack checks validate the change without real profile/session writes.
+
 - Trash, restore, system-trash moves and distillation keep their existing behavior and public entry points after an internal core/adapters split. The Host now delegates through typed ports; build/pack paths and regression fixtures follow the new layout. All 103 distillation groups, the full suite, installed rc.5 discovery and 10 isolated Electron E2E checks pass; no real profile/session writes, version/schema/locale unchanged. Windows-native, GUI and live-model acceptance remain separate.
 
 - Users can now find the reviewed requirement-to-implementation changes and reasons in PLAN, with aligned bilingual usage docs: pre-move choices, source-session Q&A or automatic read-only LLM fallback, no agent selector or compaction call, copyable IDs, and Windows system-trash refusal. Dedicated skill/requirement outputs and real-model cost/quality acceptance remain outside the current delivery; this documentation-only review is checked with build/test.

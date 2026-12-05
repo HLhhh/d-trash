@@ -1,3 +1,7 @@
+/** STYLE.md exceptions: readonly interface observations are Java-final-style contracts;
+ * type guards and generic constraints retain TypeScript narrowing/port typing;
+ * Promise/async-await preserve Host I/O and scheduling. Interface signatures stay unchanged.
+ */
 import type { BigIntStats } from 'node:fs';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { TrashRecord } from './types.js';
@@ -14,7 +18,10 @@ export interface TrashTable {
     put(id: SessionId, record: StoredTrashRecord): Promise<void>;
     delete(id: SessionId): Promise<boolean>;
     deleteMany(ids: readonly SessionId[]): Promise<number>;
-    entries(): IterableIterator<[SessionId, StoredTrashRecord]>;
+    entries(): IterableIterator<[
+        SessionId,
+        StoredTrashRecord
+    ]>;
     keys(): IterableIterator<SessionId>;
 }
 /** One lazy-open marker store; the Host adapts its domain handle structurally. */
