@@ -11,6 +11,7 @@ DSH 插件 bundle：给会话加「收进回收站」动作，把历史对话收
 
 - **TypeScript**（`strict`、ESM、JSON module），`src/` → `dist/`；`npm run build` / `pnpm build` = `tsc` → Typert 生成 → Client 内联打包。
 - **Host**：`src/adapters/dsh-host.ts` 的 `TrashService` 保留 Typert/Config/inject/Remote 接线，`src/index.ts` 只再导出公共入口；普通类 `src/core/trash-core.ts` 经 `src/core/ports.ts` 访问外部能力，不依赖 DSH 集成或 adapters。领域对象用 `interface`/`enum` 建模。
+- **代码风格**：`src/core/` 按 [STYLE.md](./STYLE.md) 的「Java 风味 TS」写（显式类型、显式 `public/private`、不用 `?.`/`??`/`as`、显式 `if/else`、命名方法、`isXxx`/`hasXxx`）；`src/adapters/` 保持 TS 惯例。改 core 代码前先读 STYLE.md。
 - **Client**：`src/adapters/dsh-client.ts`，**React 函数组件 + hooks**（DSH 惯例），经 `window.__ModuleLoader__.load` 惰性工厂注册 slot。
 - OS 实现在 `src/adapters/os/`，Client 辅助模块在 `src/adapters/client/`；提炼与日志领域实现、公共 wire 类型在 `src/core/`，`src/types.ts` 兼容再导出。
 - DSH 服务经 `inject` / `ctx.get` 声明；不 `require` DSH 内部 Client 包，不写 DOM 到 `document.body`，样式用 `--dsw-alias-*` theme token，文案走 `locale`。
