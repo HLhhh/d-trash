@@ -507,3 +507,13 @@ compressTranscript 保留既有过滤/排除、单条≤4000与总转录≤60000
 `scripts/distill-regressions.mjs` 从三个实际提示词解析唯一预算，并在真实llmService请求选项上检查 `预算 ≤ floor(maxTokens × 0.5 / 2)`：chunk可容纳512字，单块/汇总1024字。中文约0.6–1 token/字仅是粗估，守卫采用更保守的2 tokens/字并保留一半上限应对语言/分词/推理开销；不是某个模型的tokenizer证明。负例覆盖预算改为1800、token减半、移除预算，均须失败；另覆盖预算长度成功、三阶段字符硬上限及+1拒绝（delta/block-end/多块换行）、core注入超限、既有max-tokens非空失败及best-effort收进。E2E确定性adapter的块要点≤400字、单块/汇总≤800字，输出附原始编号，报告记录maxTokens/outputChars。
 
 **默认拒绝块级max-tokens，即使已有非空文本也不继续。** 被截断的要点可能缺依据、限定条件或否定句，后续合并不能判断其完整性，接受它会让产物看起来完整但缺失关键内容。失败立即停止剩余块/汇总，不落盘任何要点或摘要；已完成块的计算费用和等待无法收回，本轮没有Markdown，但Client仍best-effort收进并显示实际阶段/原因。总期限仍五分钟，不自动重试、不引入不完整产物/回执协议。更高上限可能增加最坏费用/时延，400/800字取舍可能丢次要细节；推理模型、不同分词及不服从字数约束仍可能触发max-tokens。隔离回归未验证真实模型质量/成本或GUI，不改rc.2/rc.5兼容边界。
+
+## 提炼运行时上下文判定修复（2026-12-06）
+
+真机症状：点「提炼并收进」后会话进回收站，但 `d-trash-distill/` 无产物。审计显示 `Distill [turn] … Concurrent input entered the distillation turn … cause: Connection error.`。
+
+根因：DSH 在同一个 turn 内以 `user/message` 注入每轮上下文，`role` 是 `user`，但 `source.kind` 是 `agent-instructions` / `runtime-context` / `skill-catalog` / `time-context`。旧判定只看 `data.id !== requestId`，于是每一轮都被判成“用户并发输入”：模型答完也会被丢弃降级到只读 LLM；若该轮同时报模型错误，按「并发 + 模型错误不兜底」直接失败，而 best-effort 仍把会话收进。
+
+修复：`src/core/distill-turn.ts` 的 `isInjectedContext(source)` 按 `source.kind` 判定，只有 `kind === 'user'` 算真实用户输入；缺失 `source`/`kind` 保持保守（旧事件与 IM 仍算并发）；其它生产者一律跳过。`compressTranscript` 复用同一判定，把注入的 user 消息排除出只读转录，避免技能目录/指令提醒污染摘要并占用 60000 字符预算。`originalMessages` 仍是派生 surface 的文本消息总数，`textMessages` 是实际保留行数。
+
+真机验收（2026-12-06）：`session-20f7845e…` 在桌面 GUI 点「提炼并收进」，审计 `distill/completed reason="session"`，产物 10,754 字节、`Mode: session`、默认模型 `deepseek-account / deepseek-flash`，正文无注入内容，随后 `trashSession/complete`。`reason="session"` 是关键断言：旧代码同一流程必然降级为 `mode=llm`。回归覆盖注入上下文在提问前/后/`turn/end` 前、未知生产者、真实 `kind='user'` 与缺失 source 的并发，以及转录排除与统计。

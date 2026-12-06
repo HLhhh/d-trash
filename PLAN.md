@@ -850,10 +850,11 @@ src/
 - **明确不做**：不改DSH核心/profile、不install_bundle、不操作真实会话；不改best-effort收进、source-turn、OS/锁/回收站、包身份/版本，不新增依赖；不接受截断摘要、不重试模型、不延长五分钟总期限。更高token上限只是余量，可能增加调用费用/时延，紧预算可能省略较次要细节；仍可能因推理、模型不服从或分词差异max-tokens。
 
 
-### 缺陷修复：提炼运行时上下文来源判定 — 已交付（2026-12-06，隔离验收）
+### 缺陷修复：提炼运行时上下文来源判定 — 已交付（2026-12-06，隔离验收 + 真机验收）
 
 - **目标/范围**：避免 DSH 每轮注入的上下文误触发并发、丢弃会话回答及污染只读 LLM 转录。旧「任何非本请求 user/message 都算并发」**已废弃**，因为 role=user 不代表生产者是人，运行时上下文也使用该事件。
 - **做法**：core 共用 `isInjectedContext` 按 source.kind 判定；非 user 的已知/未知生产者跳过并发检查，转录排除其 user 消息；kind=user（含 IM）与缺失 source/kind 仍保守按用户输入判断。originalMessages 保持 surface 总数，textMessages 统计过滤后的文本行。
 - **验收标准**：四类真实形状上下文及未知生产者在提问前、提问后、turn/end 前均保留 mode=session、Markdown 落盘且不读取转录/调用 LLM；真实用户与旧格式输入仍判并发；转录无上下文哨兵且统计正确；既有并发叠加工具/模型失败用例不变。执行 build、distill-regressions、npm test、隔离 discovery 和 test:real；本轮不替代真实 GUI/live Agent/模型复验。
 - **执行结果**：build、124 组 distill 回归、npm test、安装版 rc.5 discovery、隔离 Electron E2E 12/12 全部通过。discovery 首次因缺少 DSH_NODE_EXECUTABLE/DSH_INSTALL_DIR 跳过，补入本机安装路径并清除 DSH_PROFILE_DIR 后通过；E2E 报告 `/tmp/d-trash-fix-e2e.json` 确认真实 profile 未变、临时树外无写入且已清理。
-- **明确不做**：不改其它 turn 门禁、兜底策略、best-effort 收进、adapters 行为、Remote/schema/版本/locale/UI；不引入依赖、不安装 bundle、不写 profile/真实会话/真实废纸篓，不推送或合并。
+- **真机验收（2026-12-06，桌面 GUI + 真实模型）**：维护者在 DSH 桌面窗口对会话 `session-20f7845e-5cdc-4343-8d4e-20f90870d35d`（「本地部署Qwen模型方案」）执行「提炼并收进」。审计 `distill/started`（15:04:59Z）→ `distill/completed reason="session"`（15:06:55Z，116 秒）→ `trashSession/complete`；产物 `<cwd>/d-trash-distill/2026-12-06-session-20f7-distill.md`（10,754 字节）显示 `Mode: session`、`Source: Source session question and answer`、`Provider/Model: deepseek-account / deepseek-flash`，正文无 `system-reminder`、技能目录等注入内容；该会话已写入回收站 marker。`reason="session"` 即证明该轮回答被接受、未被判并发——旧代码在同一流程下必然降级为 `mode=llm`。原先指定的 `session-a0ef35cb…` 本轮未被点击，仍可作后续复验。
+- **明确不做**：不改其它 turn 门禁、兜底策略、best-effort 收进、adapters 行为、Remote/schema/版本/locale/UI；不引入依赖、不安装 bundle、不写 profile/真实会话/真实废纸篓（真机验收由维护者本人点击）。
