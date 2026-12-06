@@ -278,7 +278,29 @@ export class SessionDistiller {
                 stage = 'llm';
                 await validateOutputParent(directory, source.protectedHome);
                 signal.throwIfAborted();
-                const summary = await abortable(this.getLlm().summarize(compressed.text, signal), signal);
+                let input = compressed.text;
+                let phase;
+                if (compressed.chunks.length > 1) {
+                    const notes = [];
+                    for (const [index, chunk] of compressed.chunks.entries()) {
+                        stage = `llm/chunk/${index + 1}`;
+                        await validateOutputParent(directory, source.protectedHome);
+                        signal.throwIfAborted();
+                        const extracted = await abortable(this.getLlm().summarize(chunk.text, signal, 'chunk'), signal);
+                        signal.throwIfAborted();
+                        validateSummary(extracted.body);
+                        if (extracted.body.length > 6000) {
+                            throw new Error('LLM chunk notes exceed output limit');
+                        }
+                        notes.push(`[分段 ${index + 1}/${compressed.chunks.length}; 原始消息 ${chunk.stats.startMessage}-${chunk.stats.endMessage}; truncated=${chunk.stats.truncated}]\n${extracted.body.trim()}`);
+                    }
+                    input = notes.join('\n\n');
+                    phase = 'merge';
+                    stage = 'llm/merge';
+                    await validateOutputParent(directory, source.protectedHome);
+                    signal.throwIfAborted();
+                }
+                const summary = await abortable(this.getLlm().summarize(input, signal, phase), signal);
                 signal.throwIfAborted();
                 body = summary.body.trim();
                 provider = summary.provider;
@@ -315,7 +337,7 @@ export class SessionDistiller {
             }
             try {
                 signal.throwIfAborted();
-                await this.writeArtifact(handle, `# Session distillation\n\n- Session ID: ${JSON.stringify(id)}\n- Title: ${JSON.stringify(source.title)}\n- Session time: ${new Date(source.createdAt).toISOString()}\n- Generated at: ${now}\n- Mode: ${mode}\n- Source: ${getArtifactSource(mode)}\n- Provider: ${JSON.stringify(getSelectedName(provider))}\n- Model: ${JSON.stringify(getSelectedName(model))}\n- Transcript compression: ${getTranscriptDescription(transcript)}\n- Request ID: ${getRequestDescription(requestId)}\n- Distillation type: session core\n\n${body}\n`, signal);
+                await this.writeArtifact(handle, `# Session distillation\n\n- Session ID: ${JSON.stringify(id)}\n- Title: ${JSON.stringify(source.title)}\n- Session time: ${new Date(source.createdAt).toISOString()}\n- Generated at: ${now}\n- Mode: ${mode}\n- Source: ${getArtifactSource(mode)}\n- Provider: ${JSON.stringify(getSelectedName(provider))}\n- Model: ${JSON.stringify(getSelectedName(model))}\n- Transcript compression: ${getTranscriptDescription(transcript)}\n- Summarization: ${getSummarizationDescription(transcript)}\n- Request ID: ${getRequestDescription(requestId)}\n- Distillation type: session core\n\n${body}\n`, signal);
                 signal.throwIfAborted();
                 await handle.close();
                 signal.throwIfAborted();
@@ -393,4 +415,13 @@ function getModeDescription(mode) {
         return ` [mode=${mode}]`;
     }
     return '';
+}
+function getSummarizationDescription(transcript) {
+    if (transcript === null) {
+        return 'source session context';
+    }
+    if (transcript.chunkCount !== undefined && transcript.chunkCount > 1) {
+        return `chunked summary / 分段总结 (${transcript.chunkCount} chunks)`;
+    }
+    return 'single chunk summary (1 chunk)';
 }

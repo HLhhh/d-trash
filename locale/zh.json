@@ -39,12 +39,12 @@
     "clipboardUnavailable": "当前环境无法访问剪贴板。",
     "copyErrorUnknown": "剪贴板写入失败，未提供错误信息。",
     "copyManually": "下方已选中完整 ID，请按 Cmd/Ctrl+C 复制。",
-    "distillConfirm": "是否先提炼？这可能向会话追加一轮问答；无法取得 agent、会话忙碌或混入并发输入时，自动改用已筛选转录的只读 LLM 摘要。",
+    "distillConfirm": "是否先提炼？这可能向会话追加一轮问答；无法取得 agent、会话忙碌或混入并发输入时，自动改用已筛选转录的只读 LLM 摘要。提炼失败仍直接收进，并显示失败阶段/原因。",
     "distillAndTrash": "提炼并收进",
     "trashDirect": "直接收进",
     "distillTrashAnyway": "仍然直接收进",
     "distillRunning": "正在提炼并保存 Markdown…",
-    "distillFailed": "提炼失败，会话未收进回收站。已发送的提炼问答可能保留或继续，插件不会取消会话。可重试或选择仍然直接收进：{reason}",
+    "distillFailed": "提炼失败，已直接收进（提炼未保存文件）：{reason}",
     "distillFileHint": "已保存的 Markdown 路径",
     "distillSaved": "提炼产物",
     "distillModeLlm": "来源：插件 LLM 摘要（已筛选转录）",
@@ -60,6 +60,10 @@
     "distillFilesFailed": "未能加载全部提炼产物：{reason}",
     "distillFilesEmpty": "暂无已保存的提炼产物。",
     "distillStatsDetail": "文本消息：{text} · 省略最早消息：{omitted} · 截断消息：{truncatedMessages} · 输入字符：{chars}",
-    "distillRetryHint": "会话忙碌或混入并发输入时自动改用只读 LLM 摘要。生成失败可重试；重试会重新检查全部门禁，空闲时发送新的提炼请求。"
+    "distillRetryHint": "重试仅再次收进，不重复提炼；已保存的 Markdown 会保留。",
+    "distillFailureReason": "提炼失败（阶段/原因）：{reason}",
+    "distillChunked": "分段总结：{count} 块",
+    "distillSingle": "单块总结：{count} 块",
+    "distillChunkRange": "原始消息 {start}–{end}（{chars} 字符，截断/省略：{truncated}）"
   }
 }

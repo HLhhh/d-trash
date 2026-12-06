@@ -36,6 +36,13 @@ export interface DistillResult {
     transcript: TranscriptStats | null;
 }
 
+export interface TranscriptChunkStats {
+    startMessage: number;
+    endMessage: number;
+    inputChars: number;
+    truncated: boolean;
+}
+
 export interface TranscriptStats {
     originalMessages: number;
     textMessages: number;
@@ -44,6 +51,9 @@ export interface TranscriptStats {
     truncatedMessages: number;
     truncated: boolean;
     inputChars: number;
+    /** Absent only on artifacts generated before chunked summarization. */
+    chunkCount?: number;
+    chunks?: TranscriptChunkStats[];
 }
 /** Disk-backed metadata only. No Markdown body or transcript in this list. */
 export interface DistillFile {

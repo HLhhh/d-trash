@@ -33,9 +33,13 @@ try {
   const lines = (child.stdout || '').split('\n')
   const payload = lines.findLast(line => line.startsWith('E2E_RESULT '))
   report = payload ? JSON.parse(payload.slice(11)) : { passed: false, checks: [], error: child.error?.message || `Electron exited ${child.status}/${child.signal} without report`, output: lines.slice(-25) }
-  if (!report.checks.some(check => check.name === 'IM-like continuous concurrent session automatically falls back to LLM' && check.passed)) {
-    report.passed = false
-    report.error ||= 'Required continuous-input → automatic LLM fallback check did not pass'
+  for (const name of ['IM-like continuous concurrent session automatically falls back to LLM',
+    'large transcript chunk extraction + final merge saves Markdown before automatic trash',
+    'chunk failure still moves directly to trash with phase/reason and no artifact']) {
+    if (!report.checks.some(check => check.name === name && check.passed)) {
+      report.passed = false
+      report.error ||= `Required check did not pass: ${name}`
+    }
   }
   if (child.status !== 0 || child.error || child.signal) report.passed = false
 } catch (error) { report = { passed: false, checks: [], error: error.message }; reportPath = join(realpathSync(tmpdir()), `d-trash-e2e-failure-${process.pid}.json`) }

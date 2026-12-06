@@ -11,9 +11,11 @@
 
 ### Fixed
 
+- 「提炼并收进」在提炼失败后仍尝试收进，显示失败阶段/原因、不伪造文件；收进重试不重复提炼。大转录 LLM 先做有界分段提取再汇总，产物与回执显示块范围/截断。隔离回归与安装版 Electron E2E 覆盖成功先存盘再收进及块失败直接收进；不写真实 profile/会话，真实模型/GUI 验收仍单独保留。
+
 - 提炼遇到忙碌会话或提炼轮次并发/中断时，自动使用只读 LLM 摘要；排除插件提问与污染轮次内容，产物/回执/审计明示 LLM 来源，每个 Turn [phase] 前缀只出现一次。空/仅推理/工具/无可复用/模型错误仍失败且不兜底。合成回归及安装版 Electron 检查覆盖忙碌/持续输入成功与提问排除；不写真实 profile 或会话，GUI/live 模型验收仍单独保留。
 
-- 提炼在配置/默认产物目录不可用时，回退到 stat 反推 DSH home 旁的安全目录，产物列表重载后也能发现。忙碌/并发按上条改用只读 LLM 兜底，仅当前 turn 的其它输入污染会话回答。新增 A/B 回归及 macOS `npm run test:real`，通过隔离的安装版 Electron profile、真实 Connection/Gateway/Typert/ClientModules 验证失败重试、Markdown 持久发现和原生 rename 到临时废纸篓。不写真实 profile/会话/废纸篓；真模型模式需显式开启，GUI/live Agent/Windows 验收仍单独保留。
+- 提炼在配置/默认产物目录不可用时，回退到 stat 反推 DSH home 旁的安全目录，产物列表重载后也能发现。忙碌/并发按上条改用只读 LLM 兜底，仅当前 turn 的其它输入污染会话回答。新增 A/B 回归及 macOS `npm run test:real`，通过隔离的安装版 Electron profile、真实 Connection/Gateway/Typert/ClientModules 验证提炼失败仍收进、Markdown 持久发现和原生 rename 到临时废纸篓。不写真实 profile/会话/废纸篓；真模型模式需显式开启，GUI/live Agent/Windows 验收仍单独保留。
 
 ### Changed
 

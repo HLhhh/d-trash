@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, realpath, type FileHandle } from 'node:fs/
 import { createInterface } from 'node:readline';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { validateOutputParent } from './distill.js';
-import type { DistillFile, DistillFiles, TranscriptStats } from './types.js';
+import type { DistillFile, DistillFiles, TranscriptStats, TranscriptChunkStats } from './types.js';
 
 /** A directory catalog, never an authority for file existence or safe paths. */
 export class DistillFilesCatalog {
@@ -243,7 +243,26 @@ function isTranscriptStats(value: unknown): value is TranscriptStats {
     if (!['originalMessages', 'textMessages', 'retainedMessages', 'omittedOldest', 'truncatedMessages', 'inputChars'].every((key: string): boolean => hasStatistic(value, key) && Number.isSafeInteger(value[key]) && Number(value[key]) >= 0)) {
         return false;
     }
-    return 'truncated' in value && typeof value.truncated === 'boolean';
+    if (!('truncated' in value) || typeof value.truncated !== 'boolean') {
+        return false;
+    }
+    // Old disk artifacts have neither field; never invent historical chunk counts.
+    if (!('chunkCount' in value) && !('chunks' in value)) {
+        return true;
+    }
+    if (!('chunkCount' in value) || !Number.isSafeInteger(value.chunkCount) || Number(value.chunkCount) < 1 || Number(value.chunkCount) > 8
+        || !('chunks' in value) || !Array.isArray(value.chunks) || value.chunks.length !== value.chunkCount) {
+        return false;
+    }
+    let previousEnd: number = 0, characters: number = 0;
+    for (const chunk of value.chunks) {
+        if (!isTranscriptChunkStats(chunk) || chunk.startMessage <= previousEnd || !('originalMessages' in value) || chunk.endMessage > Number(value.originalMessages)) {
+            return false;
+        }
+        previousEnd = chunk.endMessage;
+        characters += chunk.inputChars;
+    }
+    return 'inputChars' in value && characters + 2 * (value.chunks.length - 1) === value.inputChars;
 }
 /** Dynamic-key type guard is required for parsed JSON; it performs the same `in` check. */
 function hasStatistic(value: object, key: string): value is Record<string, unknown> { return key in value; }
@@ -263,4 +282,15 @@ function getPlatformFlags(): number {
         return 0;
     }
     return constants.O_NOFOLLOW | constants.O_NONBLOCK;
+}
+
+function isTranscriptChunkStats(value: unknown): value is TranscriptChunkStats {
+    if (!value || typeof value !== 'object') {
+        return false;
+    }
+    if (!['startMessage', 'endMessage', 'inputChars'].every((key: string): boolean => hasStatistic(value, key) && Number.isSafeInteger(value[key]) && Number(value[key]) > 0)) {
+        return false;
+    }
+    return hasStatistic(value, 'startMessage') && hasStatistic(value, 'endMessage') && Number(value.endMessage) >= Number(value.startMessage)
+        && hasStatistic(value, 'inputChars') && Number(value.inputChars) <= 12000 && 'truncated' in value && typeof value.truncated === 'boolean';
 }

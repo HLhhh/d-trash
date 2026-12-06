@@ -51,12 +51,12 @@
       clipboardUnavailable: "Clipboard access is unavailable in this context.",
       copyErrorUnknown: "Clipboard write failed without an error message.",
       copyManually: "Full ID selected below. Press Cmd/Ctrl+C to copy.",
-      distillConfirm: "Distill first? This may add a question and answer to the session; an unavailable or busy agent, or concurrent input, automatically uses a filtered read-only LLM summary.",
+      distillConfirm: "Distill first? This may add a question and answer to the session; an unavailable or busy agent, or concurrent input, automatically uses a filtered read-only LLM summary. Distillation failure still moves directly to trash and shows the failure stage/reason.",
       distillAndTrash: "Distill and move to trash",
       trashDirect: "Move directly",
       distillTrashAnyway: "Still move directly",
       distillRunning: "Distilling and saving Markdown\u2026",
-      distillFailed: "Distillation failed. The session was not moved to trash. An already sent distillation turn may remain or continue; the plugin does not cancel the conversation. Retry or choose to move directly: {reason}",
+      distillFailed: "Distillation failed; moved directly to trash (no distillation file saved): {reason}",
       distillFileHint: "Saved Markdown path",
       distillSaved: "Distillation artifacts",
       distillModeLlm: "Source: plugin LLM summary (filtered transcript)",
@@ -72,7 +72,11 @@
       distillFilesFailed: "Could not load all distillation artifacts: {reason}",
       distillFilesEmpty: "No saved distillation artifacts found.",
       distillStatsDetail: "Text messages: {text} \xB7 Oldest omitted: {omitted} \xB7 Truncated messages: {truncatedMessages} \xB7 Input characters: {chars}",
-      distillRetryHint: "Busy sessions or concurrent input automatically use a read-only LLM summary. If generation fails, retry checks all gates again; an idle session receives a new distillation request."
+      distillRetryHint: "Retry only moves to trash again, without repeating distillation. Any saved Markdown is retained.",
+      distillFailureReason: "Distillation failed (stage/reason): {reason}",
+      distillChunked: "Chunked summary: {count} chunks",
+      distillSingle: "Single chunk summary: {count} chunk",
+      distillChunkRange: "Original messages {start}\u2013{end} ({chars} characters, truncated/omitted: {truncated})"
     }
   };
 
@@ -118,12 +122,12 @@
       clipboardUnavailable: "\u5F53\u524D\u73AF\u5883\u65E0\u6CD5\u8BBF\u95EE\u526A\u8D34\u677F\u3002",
       copyErrorUnknown: "\u526A\u8D34\u677F\u5199\u5165\u5931\u8D25\uFF0C\u672A\u63D0\u4F9B\u9519\u8BEF\u4FE1\u606F\u3002",
       copyManually: "\u4E0B\u65B9\u5DF2\u9009\u4E2D\u5B8C\u6574 ID\uFF0C\u8BF7\u6309 Cmd/Ctrl+C \u590D\u5236\u3002",
-      distillConfirm: "\u662F\u5426\u5148\u63D0\u70BC\uFF1F\u8FD9\u53EF\u80FD\u5411\u4F1A\u8BDD\u8FFD\u52A0\u4E00\u8F6E\u95EE\u7B54\uFF1B\u65E0\u6CD5\u53D6\u5F97 agent\u3001\u4F1A\u8BDD\u5FD9\u788C\u6216\u6DF7\u5165\u5E76\u53D1\u8F93\u5165\u65F6\uFF0C\u81EA\u52A8\u6539\u7528\u5DF2\u7B5B\u9009\u8F6C\u5F55\u7684\u53EA\u8BFB LLM \u6458\u8981\u3002",
+      distillConfirm: "\u662F\u5426\u5148\u63D0\u70BC\uFF1F\u8FD9\u53EF\u80FD\u5411\u4F1A\u8BDD\u8FFD\u52A0\u4E00\u8F6E\u95EE\u7B54\uFF1B\u65E0\u6CD5\u53D6\u5F97 agent\u3001\u4F1A\u8BDD\u5FD9\u788C\u6216\u6DF7\u5165\u5E76\u53D1\u8F93\u5165\u65F6\uFF0C\u81EA\u52A8\u6539\u7528\u5DF2\u7B5B\u9009\u8F6C\u5F55\u7684\u53EA\u8BFB LLM \u6458\u8981\u3002\u63D0\u70BC\u5931\u8D25\u4ECD\u76F4\u63A5\u6536\u8FDB\uFF0C\u5E76\u663E\u793A\u5931\u8D25\u9636\u6BB5/\u539F\u56E0\u3002",
       distillAndTrash: "\u63D0\u70BC\u5E76\u6536\u8FDB",
       trashDirect: "\u76F4\u63A5\u6536\u8FDB",
       distillTrashAnyway: "\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB",
       distillRunning: "\u6B63\u5728\u63D0\u70BC\u5E76\u4FDD\u5B58 Markdown\u2026",
-      distillFailed: "\u63D0\u70BC\u5931\u8D25\uFF0C\u4F1A\u8BDD\u672A\u6536\u8FDB\u56DE\u6536\u7AD9\u3002\u5DF2\u53D1\u9001\u7684\u63D0\u70BC\u95EE\u7B54\u53EF\u80FD\u4FDD\u7559\u6216\u7EE7\u7EED\uFF0C\u63D2\u4EF6\u4E0D\u4F1A\u53D6\u6D88\u4F1A\u8BDD\u3002\u53EF\u91CD\u8BD5\u6216\u9009\u62E9\u4ECD\u7136\u76F4\u63A5\u6536\u8FDB\uFF1A{reason}",
+      distillFailed: "\u63D0\u70BC\u5931\u8D25\uFF0C\u5DF2\u76F4\u63A5\u6536\u8FDB\uFF08\u63D0\u70BC\u672A\u4FDD\u5B58\u6587\u4EF6\uFF09\uFF1A{reason}",
       distillFileHint: "\u5DF2\u4FDD\u5B58\u7684 Markdown \u8DEF\u5F84",
       distillSaved: "\u63D0\u70BC\u4EA7\u7269",
       distillModeLlm: "\u6765\u6E90\uFF1A\u63D2\u4EF6 LLM \u6458\u8981\uFF08\u5DF2\u7B5B\u9009\u8F6C\u5F55\uFF09",
@@ -139,7 +143,11 @@
       distillFilesFailed: "\u672A\u80FD\u52A0\u8F7D\u5168\u90E8\u63D0\u70BC\u4EA7\u7269\uFF1A{reason}",
       distillFilesEmpty: "\u6682\u65E0\u5DF2\u4FDD\u5B58\u7684\u63D0\u70BC\u4EA7\u7269\u3002",
       distillStatsDetail: "\u6587\u672C\u6D88\u606F\uFF1A{text} \xB7 \u7701\u7565\u6700\u65E9\u6D88\u606F\uFF1A{omitted} \xB7 \u622A\u65AD\u6D88\u606F\uFF1A{truncatedMessages} \xB7 \u8F93\u5165\u5B57\u7B26\uFF1A{chars}",
-      distillRetryHint: "\u4F1A\u8BDD\u5FD9\u788C\u6216\u6DF7\u5165\u5E76\u53D1\u8F93\u5165\u65F6\u81EA\u52A8\u6539\u7528\u53EA\u8BFB LLM \u6458\u8981\u3002\u751F\u6210\u5931\u8D25\u53EF\u91CD\u8BD5\uFF1B\u91CD\u8BD5\u4F1A\u91CD\u65B0\u68C0\u67E5\u5168\u90E8\u95E8\u7981\uFF0C\u7A7A\u95F2\u65F6\u53D1\u9001\u65B0\u7684\u63D0\u70BC\u8BF7\u6C42\u3002"
+      distillRetryHint: "\u91CD\u8BD5\u4EC5\u518D\u6B21\u6536\u8FDB\uFF0C\u4E0D\u91CD\u590D\u63D0\u70BC\uFF1B\u5DF2\u4FDD\u5B58\u7684 Markdown \u4F1A\u4FDD\u7559\u3002",
+      distillFailureReason: "\u63D0\u70BC\u5931\u8D25\uFF08\u9636\u6BB5/\u539F\u56E0\uFF09\uFF1A{reason}",
+      distillChunked: "\u5206\u6BB5\u603B\u7ED3\uFF1A{count} \u5757",
+      distillSingle: "\u5355\u5757\u603B\u7ED3\uFF1A{count} \u5757",
+      distillChunkRange: "\u539F\u59CB\u6D88\u606F {start}\u2013{end}\uFF08{chars} \u5B57\u7B26\uFF0C\u622A\u65AD/\u7701\u7565\uFF1A{truncated}\uFF09"
     }
   };
 
@@ -255,23 +263,28 @@
       const previous = this.tasks.get(id);
       const result = previous?.state === "failed" ? previous.result : void 0;
       direct ||= previous?.state === "failed" && previous.direct;
-      this.publish({ sessionId: id, state: direct || result ? "moving" : "distilling", result, direct });
-      void this.execute(id, result, direct);
+      const distillError = previous?.state === "failed" ? previous.distillError : void 0;
+      this.publish({ sessionId: id, state: direct || result || distillError !== void 0 ? "moving" : "distilling", result, direct, distillError });
+      void this.execute(id, result, direct, distillError);
       return true;
     }
-    async execute(id, result, direct) {
+    async execute(id, result, direct, distillError) {
       try {
-        if (!direct && !result) {
-          result = await this.distill(id);
+        if (!direct && !result && distillError === void 0) {
+          try {
+            result = await this.distill(id);
+          } catch (error62) {
+            distillError = message(error62);
+          }
           if (this.stopped) return;
-          this.saved();
+          if (result) this.saved();
         }
         if (this.stopped) return;
-        this.publish({ sessionId: id, state: "moving", result, direct });
+        this.publish({ sessionId: id, state: "moving", result, direct, distillError });
         await this.move(id);
-        if (!this.stopped) this.publish({ sessionId: id, state: "completed", result, direct });
+        if (!this.stopped) this.publish({ sessionId: id, state: "completed", result, direct, distillError });
       } catch (error62) {
-        if (!this.stopped) this.publish({ sessionId: id, state: "failed", result, direct, error: message(error62) });
+        if (!this.stopped) this.publish({ sessionId: id, state: "failed", result, direct, distillError, error: message(error62) });
       }
     }
     dispose() {
@@ -446,6 +459,12 @@
         const savedListeners = /* @__PURE__ */ new Set();
         function DistillReceipt({ result, t }) {
           const stats = result.transcript;
+          const chunkDescription = stats?.chunkCount ? ` \xB7 ${t(stats.chunkCount > 1 ? "distillChunked" : "distillSingle", { count: String(stats.chunkCount) })} \xB7 ${(stats.chunks ?? []).map((chunk) => t("distillChunkRange", {
+            start: String(chunk.startMessage),
+            end: String(chunk.endMessage),
+            chars: String(chunk.inputChars),
+            truncated: t(chunk.truncated ? "distillYes" : "distillNo")
+          })).join("; ")}` : "";
           return h(
             "span",
             null,
@@ -454,7 +473,12 @@
               original: String(stats.originalMessages),
               retained: String(stats.retainedMessages),
               truncated: t(stats.truncated ? "distillYes" : "distillNo")
-            })} \xB7 ${t("distillStatsDetail", { text: String(stats.textMessages), omitted: String(stats.omittedOldest), truncatedMessages: String(stats.truncatedMessages), chars: String(stats.inputChars) })}` : ` \xB7 ${t("distillStatsHost")}`
+            })} \xB7 ${t("distillStatsDetail", {
+              text: String(stats.textMessages),
+              omitted: String(stats.omittedOldest),
+              truncatedMessages: String(stats.truncatedMessages),
+              chars: String(stats.inputChars)
+            })}${chunkDescription}` : ` \xB7 ${t("distillStatsHost")}`
           );
         }
         function TrashIcon({ size = 14 } = {}) {
@@ -750,21 +774,21 @@
               h(
                 "div",
                 { className: "trash-distill-tasks", "aria-label": t("distillTasks") },
-                ...tasks.filter((task) => task.state !== "completed").map((task) => h(
+                ...tasks.filter((task) => task.state !== "completed" || task.distillError !== void 0).map((task) => h(
                   "div",
                   { key: task.sessionId, className: "trash-panel-confirm" },
                   h("code", null, task.sessionId),
-                  task.state !== "failed" ? h("p", { role: "status" }, t(task.state === "distilling" ? "distillRunning" : "moving")) : h(
+                  task.state === "completed" ? h("p", { role: "status" }, t("distillFailed", { reason: task.distillError ?? "" })) : task.state !== "failed" ? h("p", { role: "status" }, t(task.state === "distilling" ? "distillRunning" : "moving")) : h(
                     "div",
                     null,
                     h(
                       "p",
                       { role: "alert", className: "trash-error" },
-                      t(task.result || task.direct ? "moveFailed" : "distillFailed", { reason: task.error ?? "" })
+                      t("moveFailed", { reason: task.error ?? "" })
                     ),
+                    task.distillError !== void 0 && h("p", { className: "trash-panel-note" }, t("distillFailureReason", { reason: task.distillError })),
                     h("p", { className: "trash-panel-note" }, t("distillRetryHint")),
-                    h("button", { type: "button", className: "trash-retry", onClick: () => background.start(task.sessionId) }, t("distillRetry")),
-                    h("button", { type: "button", onClick: () => background.start(task.sessionId, true) }, t("distillTrashAnyway"))
+                    h("button", { type: "button", className: "trash-retry", onClick: () => background.start(task.sessionId) }, t("distillRetry"))
                   ),
                   task.result && h("input", {
                     readOnly: true,
@@ -21115,7 +21139,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
       "omittedOldest": external_exports.number(),
       "truncatedMessages": external_exports.number(),
       "truncated": external_exports.boolean(),
-      "inputChars": external_exports.number()
+      "inputChars": external_exports.number(),
+      "chunkCount": external_exports.union([external_exports.undefined(), external_exports.number()]).optional().describe("Absent only on artifacts generated before chunked summarization."),
+      "chunks": external_exports.union([external_exports.undefined(), external_exports.array(external_exports.object({
+        "startMessage": external_exports.number(),
+        "endMessage": external_exports.number(),
+        "inputChars": external_exports.number(),
+        "truncated": external_exports.boolean()
+      }))]).optional()
     })]).describe("null: the source Agent uses its own context; no plugin transcript.")
   });
   var d_trash_trash_emptyTrash_result$schema$value;
@@ -21135,7 +21166,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
         "omittedOldest": external_exports.number(),
         "truncatedMessages": external_exports.number(),
         "truncated": external_exports.boolean(),
-        "inputChars": external_exports.number()
+        "inputChars": external_exports.number(),
+        "chunkCount": external_exports.union([external_exports.undefined(), external_exports.number()]).optional().describe("Absent only on artifacts generated before chunked summarization."),
+        "chunks": external_exports.union([external_exports.undefined(), external_exports.array(external_exports.object({
+          "startMessage": external_exports.number(),
+          "endMessage": external_exports.number(),
+          "inputChars": external_exports.number(),
+          "truncated": external_exports.boolean()
+        }))]).optional()
       })])
     })),
     "warnings": external_exports.array(external_exports.string())
@@ -21196,7 +21234,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           mode: "strict",
           typeSymbol: "d-trash/types#DistillResult",
           create: d_trash_trash_distillSession_result$schema,
-          jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "enum": ["session", "llm"] }, "provider": { "type": "string" }, "model": { "type": "string" }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }], "description": "null: the source Agent uses its own context; no plugin transcript." } }, "required": ["path", "summary", "mode", "transcript"], "additionalProperties": true }
+          jsonSchema: { "type": "object", "properties": { "path": { "type": "string" }, "summary": { "type": "string" }, "mode": { "type": "string", "enum": ["session", "llm"] }, "provider": { "type": "string" }, "model": { "type": "string" }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" }, "chunkCount": { "type": "number", "description": "Absent only on artifacts generated before chunked summarization." }, "chunks": { "type": "array", "items": { "type": "object", "properties": { "startMessage": { "type": "number" }, "endMessage": { "type": "number" }, "inputChars": { "type": "number" }, "truncated": { "type": "boolean" } }, "required": ["startMessage", "endMessage", "inputChars", "truncated"], "additionalProperties": true } } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }], "description": "null: the source Agent uses its own context; no plugin transcript." } }, "required": ["path", "summary", "mode", "transcript"], "additionalProperties": true }
         },
         sourceLocation: { "file": "packages/trash/src/adapters/dsh-host.ts", "line": 124, "column": 9 }
       },
@@ -21221,7 +21259,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
           mode: "strict",
           typeSymbol: "d-trash/types#DistillFiles",
           create: d_trash_trash_listDistillFiles_result$schema,
-          jsonSchema: { "type": "object", "properties": { "files": { "type": "array", "items": { "type": "object", "properties": { "path": { "type": "string" }, "name": { "type": "string" }, "generatedAt": { "type": "string" }, "sessionId": { "type": "string" }, "mode": { "type": "string", "enum": ["session", "llm"] }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }] } }, "required": ["path", "name", "generatedAt", "sessionId", "mode", "transcript"], "additionalProperties": true } }, "warnings": { "type": "array", "items": { "type": "string" } } }, "required": ["files", "warnings"], "additionalProperties": true }
+          jsonSchema: { "type": "object", "properties": { "files": { "type": "array", "items": { "type": "object", "properties": { "path": { "type": "string" }, "name": { "type": "string" }, "generatedAt": { "type": "string" }, "sessionId": { "type": "string" }, "mode": { "type": "string", "enum": ["session", "llm"] }, "transcript": { "oneOf": [{ "type": "null", "const": null }, { "type": "object", "properties": { "originalMessages": { "type": "number" }, "textMessages": { "type": "number" }, "retainedMessages": { "type": "number" }, "omittedOldest": { "type": "number" }, "truncatedMessages": { "type": "number" }, "truncated": { "type": "boolean" }, "inputChars": { "type": "number" }, "chunkCount": { "type": "number", "description": "Absent only on artifacts generated before chunked summarization." }, "chunks": { "type": "array", "items": { "type": "object", "properties": { "startMessage": { "type": "number" }, "endMessage": { "type": "number" }, "inputChars": { "type": "number" }, "truncated": { "type": "boolean" } }, "required": ["startMessage", "endMessage", "inputChars", "truncated"], "additionalProperties": true } } }, "required": ["originalMessages", "textMessages", "retainedMessages", "omittedOldest", "truncatedMessages", "truncated", "inputChars"], "additionalProperties": true }] } }, "required": ["path", "name", "generatedAt", "sessionId", "mode", "transcript"], "additionalProperties": true } }, "warnings": { "type": "array", "items": { "type": "string" } } }, "required": ["files", "warnings"], "additionalProperties": true }
         },
         sourceLocation: { "file": "packages/trash/src/adapters/dsh-host.ts", "line": 129, "column": 9 }
       },

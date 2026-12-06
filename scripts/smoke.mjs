@@ -171,7 +171,7 @@ class TestRemote extends Service {
         if (panelFailures.distillSession) return { ok: false, error: { message: 'Distill [turn]: injected failure' } }
         const value = { path: `/synthetic/${id}-distill.md`, summary: 'Saved summary',
           mode: id.endsWith('llm-success') ? 'llm' : 'session',
-          transcript: id.endsWith('llm-success') ? { originalMessages: 20, textMessages: 15, retainedMessages: 12, omittedOldest: 3, truncatedMessages: 2, truncated: true, inputChars: 12345 } : null }
+          transcript: id.endsWith('llm-success') ? { originalMessages: 20, textMessages: 15, retainedMessages: 12, omittedOldest: 3, truncatedMessages: 2, truncated: true, inputChars: 12345, chunkCount: 2, chunks: [{ startMessage: 4, endMessage: 10, inputChars: 8000, truncated: true }, { startMessage: 11, endMessage: 20, inputChars: 4343, truncated: false }] } : null }
         panelFiles.set(value.path, { ...value, sessionId: id, name: `${id}-distill.md`, generatedAt: '2026-12-03T00:00:00.000Z' })
         return { ok: true, value }
       }, async listDistillFiles() {

@@ -122,14 +122,15 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
           await tick(); tree = progress.render()
           assert.equal(callsOf('distillSession').length, initialDistills + 1, 'duplicate clicks cannot start a second distillation')
           if (choice.startsWith('failure')) {
-            assertAlert(tree, /injected failure/); assert.equal(records.has(id), false); assert.equal(archived.has(id), false)
+            assert.ok(text(tree).includes(t('distillFailed').replace('{reason}', 'Distill [turn]: injected failure')))
+            assert.equal(records.has(id), true); assert.equal(archived.has(id), true)
+            assert.equal(find(tree, x => x.type === 'input' && x.props.value === `/synthetic/${id}-distill.md`), undefined)
+            assert.equal(callsOf('distillSession').length, initialDistills + 1)
             panelFailures.distillSession = false
-            button(find(tree, x => x.props.className === 'trash-panel-confirm' && text(x).includes(id)), t(choice === 'failure-direct' ? 'distillTrashAnyway' : 'distillRetry')).props.onClick(); await tick()
-            assert.equal(callsOf('distillSession').length, initialDistills + (choice === 'failure-direct' ? 1 : 2))
           }
           progress.unmount()
           assert.equal(records.has(id), true)
-          if (choice !== 'failure-direct') {
+          if (!choice.startsWith('failure')) {
             action.unmount(); unmounted = true
             const receipts = setup(); receipts.render(); await tick()
             const input = find(receipts.render(), x => x.type === 'input' && x.props.value === `/synthetic/${id}-distill.md`)
@@ -139,6 +140,8 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
             if (choice === 'llm-success') {
               assert.ok(text(receipts.render()).includes('20')); assert.ok(text(receipts.render()).includes('12'))
               assert.ok(text(receipts.render()).includes(t('distillYes')))
+              assert.ok(text(receipts.render()).includes(t('distillChunked').replace('{count}', '2')))
+              assert.ok(text(receipts.render()).includes(t('distillChunkRange').replace('{start}', '4').replace('{end}', '10').replace('{chars}', '8000').replace('{truncated}', t('distillYes'))))
             } else assert.ok(text(receipts.render()).includes(t('distillStatsHost')))
             let selected = false; input.props.onFocus({ currentTarget: { select() { selected = true } } }); assert.equal(selected, true)
             receipts.unmount()
@@ -204,6 +207,24 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     assert.equal(records.has('unmounted-distill'), true); assert.equal(gone.lateUpdates, 0)
   } finally { hostRemote.distillSession = realDistill }
   // A saved artifact is still reviewable when the following archive/marker write fails.
+  const beforeBothFailures = { distill: hostRemote.distillSession, move: hostRemote.trashSession }
+  const bothFailureCalls = []
+  hostRemote.distillSession = async id => { bothFailureCalls.push(id); return { ok: false, error: { message: 'Distill [llm/chunk/2]: max-tokens' } } }
+  hostRemote.trashSession = async () => ({ ok: false, error: { message: 'archive denied after chunk failure' } })
+  try {
+    const id = 'both-distill-and-move-failed', action = mount(entries.get('trash-action'), { sessionId: id })
+    find(action.render(), x => x.type === 'button').props.onClick(); button(action.render(), copy.en.distillAndTrash).props.onClick(); await tick()
+    const view = setup(); view.render(); await tick()
+    const group = find(view.render(), x => x.props.className === 'trash-panel-confirm' && text(x).includes(id))
+    assertAlert(group, /Could not move.*archive denied after chunk failure/)
+    assert.ok(text(group).includes('Distill [llm/chunk/2]: max-tokens'))
+    assert.equal(text(group).includes('moved directly to trash'), false, 'failed move must never claim success')
+    hostRemote.trashSession = beforeBothFailures.move
+    button(group, copy.en.distillRetry).props.onClick(); await tick()
+    assert.equal(records.has(id), true); assert.equal(bothFailureCalls.length, 1)
+    assert.ok(text(view.render()).includes(copy.en.distillFailed.replace('{reason}', 'Distill [llm/chunk/2]: max-tokens')))
+    action.unmount(); view.unmount()
+  } finally { hostRemote.distillSession = beforeBothFailures.distill; hostRemote.trashSession = beforeBothFailures.move }
   const moveBeforeFileFailure = hostRemote.trashSession
   hostRemote.trashSession = async () => ({ ok: false, error: { message: 'archive after saved file denied' } })
   try {
@@ -255,7 +276,7 @@ export async function runPanelRegressions({ entries, mount, find, tick, records,
     assert.equal(find(scanning.render(), x => x.type === 'input' && x.props.value === file('stale').path), undefined)
     scanning.unmount(); assert.equal(scanning.lateUpdates, 0)
   } finally { hostRemote.listDistillFiles = realListFiles }
-  console.log('PASS: bilingual move confirmation, cancel/Escape/outside, direct, distill success, explicit fallback/retry; no panel distill button or agent selector')
+  console.log('PASS: bilingual move confirmation, cancel/Escape/outside, direct, distill success, best-effort failure and move retry; no panel distill button or agent selector')
 
   records.clear()
   panelCalls.length = 0

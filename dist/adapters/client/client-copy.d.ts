@@ -57,6 +57,10 @@ export declare const copy: {
         distillFilesEmpty: string;
         distillStatsDetail: string;
         distillRetryHint: string;
+        distillFailureReason: string;
+        distillChunked: string;
+        distillSingle: string;
+        distillChunkRange: string;
     };
     zh: {
         moveToTrash: string;
@@ -115,6 +119,10 @@ export declare const copy: {
         distillFilesEmpty: string;
         distillStatsDetail: string;
         distillRetryHint: string;
+        distillFailureReason: string;
+        distillChunked: string;
+        distillSingle: string;
+        distillChunkRange: string;
     };
 };
 export type CopyKey = keyof typeof copy.en;

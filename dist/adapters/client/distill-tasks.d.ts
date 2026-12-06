@@ -4,6 +4,7 @@ export interface DistillTask {
     state: 'distilling' | 'moving' | 'failed' | 'completed';
     direct: boolean;
     result?: DistillResult;
+    distillError?: string;
     error?: string;
 }
 /** Shared by all slots; row/panel unmount never cancels an accepted task. */

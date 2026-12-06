@@ -1,6 +1,6 @@
 import { Session } from '@deepseek-ai/dsh-session';
 import { abortable } from '../core/distill.js';
-import { DISTILL_PROMPT, isDistillRequest } from '../core/distill-transcript.js';
+import { DISTILL_PROMPT, CHUNK_PROMPT, MERGE_PROMPT, isDistillRequest } from '../core/distill-transcript.js';
 export function sessionServices(ctx) {
     const runtime = ctx;
     return { resolveAgent: id => {
@@ -10,10 +10,10 @@ export function sessionServices(ctx) {
             return controller.resolveAgent(id);
         } };
 }
-/** One auxiliary call, without an Agent, session id, tool executor, or source write. */
+/** Bounded auxiliary calls, without an Agent, session id, tool executor, or source write. */
 export function llmService(ctx) {
     const runtime = ctx;
-    return { async summarize(text, signal) {
+    return { async summarize(text, signal, phase) {
             const llm = runtime.get('llm');
             if (!llm)
                 throw new Error('DSH llm is unavailable');
@@ -22,7 +22,7 @@ export function llmService(ctx) {
                 throw new Error('DSH default model selection is unavailable');
             const stream = llm.stream({ provider: selection.provider, model: selection.model,
                 ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
-                system: DISTILL_PROMPT, messages: [{ role: 'user', content: [{ type: 'text', text }] }], tools: [], signal, maxTokens: 4096 });
+                system: phase === 'chunk' ? CHUNK_PROMPT : phase === 'merge' ? MERGE_PROMPT : DISTILL_PROMPT, messages: [{ role: 'user', content: [{ type: 'text', text }] }], tools: [], signal, maxTokens: phase === 'chunk' ? 1024 : 2048 });
             const iterator = stream[Symbol.asyncIterator]();
             const blocks = new Map();
             let finished = false;
@@ -41,7 +41,7 @@ export function llmService(ctx) {
                         blocks.set(chunk.index, (blocks.get(chunk.index) ?? '') + (chunk.text ?? ''));
                     if (chunk.type === 'block-end' && chunk.block?.type === 'text')
                         blocks.set(chunk.index, chunk.block.text ?? '');
-                    if ([...blocks.values()].reduce((sum, block) => sum + block.length, 0) > 60_000)
+                    if ([...blocks.values()].reduce((sum, block) => sum + block.length, 0) > (phase === 'chunk' ? 6000 : 16000))
                         throw new Error('LLM summary exceeds output limit');
                     if (chunk.type === 'finish') {
                         if (chunk.reason?.kind !== 'stop')

@@ -20,6 +20,13 @@ const d_trash_trash_distillSession_result$schema = () => (d_trash_trash_distillS
   'truncatedMessages': z.number(),
   'truncated': z.boolean(),
   'inputChars': z.number(),
+  'chunkCount': z.union([z.undefined(), z.number()]).optional().describe('Absent only on artifacts generated before chunked summarization.'),
+  'chunks': z.union([z.undefined(), z.array(z.object({
+  'startMessage': z.number(),
+  'endMessage': z.number(),
+  'inputChars': z.number(),
+  'truncated': z.boolean(),
+}))]).optional(),
 })]).describe('null: the source Agent uses its own context; no plugin transcript.'),
 }))
 let d_trash_trash_emptyTrash_result$schema$value
@@ -40,6 +47,13 @@ const d_trash_trash_listDistillFiles_result$schema = () => (d_trash_trash_listDi
   'truncatedMessages': z.number(),
   'truncated': z.boolean(),
   'inputChars': z.number(),
+  'chunkCount': z.union([z.undefined(), z.number()]).optional().describe('Absent only on artifacts generated before chunked summarization.'),
+  'chunks': z.union([z.undefined(), z.array(z.object({
+  'startMessage': z.number(),
+  'endMessage': z.number(),
+  'inputChars': z.number(),
+  'truncated': z.boolean(),
+}))]).optional(),
 })]),
 })),
   'warnings': z.array(z.string()),
@@ -101,7 +115,7 @@ const $remote = createTypertRemoteInfo({
         mode: 'strict',
         typeSymbol: 'd-trash/types#DistillResult',
         create: d_trash_trash_distillSession_result$schema,
-        jsonSchema: {"type":"object","properties":{"path":{"type":"string"},"summary":{"type":"string"},"mode":{"type":"string","enum":["session","llm"]},"provider":{"type":"string"},"model":{"type":"string"},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}],"description":"null: the source Agent uses its own context; no plugin transcript."}},"required":["path","summary","mode","transcript"],"additionalProperties":true},
+        jsonSchema: {"type":"object","properties":{"path":{"type":"string"},"summary":{"type":"string"},"mode":{"type":"string","enum":["session","llm"]},"provider":{"type":"string"},"model":{"type":"string"},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"},"chunkCount":{"type":"number","description":"Absent only on artifacts generated before chunked summarization."},"chunks":{"type":"array","items":{"type":"object","properties":{"startMessage":{"type":"number"},"endMessage":{"type":"number"},"inputChars":{"type":"number"},"truncated":{"type":"boolean"}},"required":["startMessage","endMessage","inputChars","truncated"],"additionalProperties":true}}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}],"description":"null: the source Agent uses its own context; no plugin transcript."}},"required":["path","summary","mode","transcript"],"additionalProperties":true},
       },
       sourceLocation: {"file":"packages/trash/src/adapters/dsh-host.ts","line":124,"column":9},
     },
@@ -128,7 +142,7 @@ const $remote = createTypertRemoteInfo({
         mode: 'strict',
         typeSymbol: 'd-trash/types#DistillFiles',
         create: d_trash_trash_listDistillFiles_result$schema,
-        jsonSchema: {"type":"object","properties":{"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},"generatedAt":{"type":"string"},"sessionId":{"type":"string"},"mode":{"type":"string","enum":["session","llm"]},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}]}},"required":["path","name","generatedAt","sessionId","mode","transcript"],"additionalProperties":true}},"warnings":{"type":"array","items":{"type":"string"}}},"required":["files","warnings"],"additionalProperties":true},
+        jsonSchema: {"type":"object","properties":{"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},"generatedAt":{"type":"string"},"sessionId":{"type":"string"},"mode":{"type":"string","enum":["session","llm"]},"transcript":{"oneOf":[{"type":"null","const":null},{"type":"object","properties":{"originalMessages":{"type":"number"},"textMessages":{"type":"number"},"retainedMessages":{"type":"number"},"omittedOldest":{"type":"number"},"truncatedMessages":{"type":"number"},"truncated":{"type":"boolean"},"inputChars":{"type":"number"},"chunkCount":{"type":"number","description":"Absent only on artifacts generated before chunked summarization."},"chunks":{"type":"array","items":{"type":"object","properties":{"startMessage":{"type":"number"},"endMessage":{"type":"number"},"inputChars":{"type":"number"},"truncated":{"type":"boolean"}},"required":["startMessage","endMessage","inputChars","truncated"],"additionalProperties":true}}},"required":["originalMessages","textMessages","retainedMessages","omittedOldest","truncatedMessages","truncated","inputChars"],"additionalProperties":true}]}},"required":["path","name","generatedAt","sessionId","mode","transcript"],"additionalProperties":true}},"warnings":{"type":"array","items":{"type":"string"}}},"required":["files","warnings"],"additionalProperties":true},
       },
       sourceLocation: {"file":"packages/trash/src/adapters/dsh-host.ts","line":129,"column":9},
     },
@@ -326,8 +340,12 @@ export const TYPERT = {
             "declaration": "export type SessionId = Branded<'SessionId'>;"
           },
           {
+            "name": "TranscriptChunkStats",
+            "declaration": "export interface TranscriptChunkStats {\n    startMessage: number;\n    endMessage: number;\n    inputChars: number;\n    truncated: boolean;\n}"
+          },
+          {
             "name": "TranscriptStats",
-            "declaration": "export interface TranscriptStats {\n    originalMessages: number;\n    textMessages: number;\n    retainedMessages: number;\n    omittedOldest: number;\n    truncatedMessages: number;\n    truncated: boolean;\n    inputChars: number;\n}"
+            "declaration": "export interface TranscriptStats {\n    originalMessages: number;\n    textMessages: number;\n    retainedMessages: number;\n    omittedOldest: number;\n    truncatedMessages: number;\n    truncated: boolean;\n    inputChars: number;\n    chunkCount?: number;\n    chunks?: TranscriptChunkStats[];\n}"
           },
           {
             "name": "TrashRecord",

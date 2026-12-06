@@ -235,7 +235,26 @@ function isTranscriptStats(value) {
     if (!['originalMessages', 'textMessages', 'retainedMessages', 'omittedOldest', 'truncatedMessages', 'inputChars'].every((key) => hasStatistic(value, key) && Number.isSafeInteger(value[key]) && Number(value[key]) >= 0)) {
         return false;
     }
-    return 'truncated' in value && typeof value.truncated === 'boolean';
+    if (!('truncated' in value) || typeof value.truncated !== 'boolean') {
+        return false;
+    }
+    // Old disk artifacts have neither field; never invent historical chunk counts.
+    if (!('chunkCount' in value) && !('chunks' in value)) {
+        return true;
+    }
+    if (!('chunkCount' in value) || !Number.isSafeInteger(value.chunkCount) || Number(value.chunkCount) < 1 || Number(value.chunkCount) > 8
+        || !('chunks' in value) || !Array.isArray(value.chunks) || value.chunks.length !== value.chunkCount) {
+        return false;
+    }
+    let previousEnd = 0, characters = 0;
+    for (const chunk of value.chunks) {
+        if (!isTranscriptChunkStats(chunk) || chunk.startMessage <= previousEnd || !('originalMessages' in value) || chunk.endMessage > Number(value.originalMessages)) {
+            return false;
+        }
+        previousEnd = chunk.endMessage;
+        characters += chunk.inputChars;
+    }
+    return 'inputChars' in value && characters + 2 * (value.chunks.length - 1) === value.inputChars;
 }
 /** Dynamic-key type guard is required for parsed JSON; it performs the same `in` check. */
 function hasStatistic(value, key) { return key in value; }
@@ -254,4 +273,14 @@ function getPlatformFlags() {
         return 0;
     }
     return constants.O_NOFOLLOW | constants.O_NONBLOCK;
+}
+function isTranscriptChunkStats(value) {
+    if (!value || typeof value !== 'object') {
+        return false;
+    }
+    if (!['startMessage', 'endMessage', 'inputChars'].every((key) => hasStatistic(value, key) && Number.isSafeInteger(value[key]) && Number(value[key]) > 0)) {
+        return false;
+    }
+    return hasStatistic(value, 'startMessage') && hasStatistic(value, 'endMessage') && Number(value.endMessage) >= Number(value.startMessage)
+        && hasStatistic(value, 'inputChars') && Number(value.inputChars) <= 12000 && 'truncated' in value && typeof value.truncated === 'boolean';
 }

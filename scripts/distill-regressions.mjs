@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import TrashService, { Config } from '../dist/index.js'
 import { sessionServices, sessionReader, llmService, transcriptReader } from '../dist/adapters/dsh-bridges.js'
-import { compressTranscript, DISTILL_PROMPT } from '../dist/core/distill-transcript.js'
+import { compressTranscript, DISTILL_PROMPT, CHUNK_PROMPT, MERGE_PROMPT } from '../dist/core/distill-transcript.js'
 import { Session } from '@deepseek-ai/dsh-session'
 import { syntheticAgent } from './distill-agent.mjs'
 import { copy } from '../dist/adapters/client/client-copy.js'
@@ -177,7 +177,7 @@ await test('transcript filters roles and text blocks, preserves original indices
   const before = JSON.stringify(input), one = compressTranscript(input)
   assert.doesNotMatch(one.text, /SECRET/); assert.match(one.text, /原始消息 3 \/ assistant/)
   assert.ok(one.text.endsWith('x'.repeat(3994) + '…（已截断）'))
-  assert.deepEqual(one.stats, { originalMessages: 4, textMessages: 2, retainedMessages: 2, omittedOldest: 0, truncatedMessages: 1, truncated: true, inputChars: one.text.length })
+  assert.deepEqual(one.stats, { originalMessages: 4, textMessages: 2, retainedMessages: 2, omittedOldest: 0, truncatedMessages: 1, truncated: true, inputChars: one.text.length, chunkCount: 1, chunks: [{ startMessage: 3, endMessage: 4, inputChars: one.text.length, truncated: true }] })
   assert.equal(JSON.stringify(input), before)
   assert.equal(compressTranscript([msg('user', 'x'.repeat(4000))]).stats.truncated, false)
   assert.equal(compressTranscript([msg('assistant', ' hello ')]).text, '[原始消息 1 / assistant]\nhello')
@@ -192,7 +192,7 @@ await test('transcript filters roles and text blocks, preserves original indices
 
 function successStream(options) {
   assert.deepEqual(options.tools, []); assert.equal(options.provider, 'synthetic'); assert.equal(options.model, 'test'); assert.equal(options.reasoningEffort, 'low')
-  assert.equal(options.system, DISTILL_PROMPT); assert.equal(options.messages.length, 1); assert.equal(options.sessionId, undefined)
+  assert.equal(options.system, DISTILL_PROMPT); assert.equal(options.maxTokens, 2048); assert.equal(options.messages.length, 1); assert.equal(options.sessionId, undefined)
   return (async function* () {
     yield { type: 'text-delta', index: 0, text: '## Verified core' }
     yield { type: 'block-end', index: 0, block: { type: 'text', text: '## Verified core' } }
@@ -205,7 +205,7 @@ await test('resolve failure uses production llm bridge; artifact/audit carry mod
   try {
     const result = await f.trash.distillSession('a')
     assert.equal(result.mode, 'llm'); assert.equal(result.provider, 'synthetic'); assert.equal(result.model, 'test')
-    assert.equal(result.transcript.originalMessages, 1); assert.equal(result.transcript.retainedMessages, 1)
+    assert.equal(result.transcript.chunkCount, 1); assert.equal(result.transcript.chunks.length, 1); assert.equal(result.transcript.originalMessages, 1); assert.equal(result.transcript.retainedMessages, 1)
     const md = await readFile(result.path, 'utf8')
     for (const field of ['Mode: llm', 'Plugin LLM fallback', 'Provider: "synthetic"', 'Model: "test"', '"originalMessages":1', '"truncated":false']) assert.ok(md.includes(field))
     assert.equal(md.match(/## Verified core/g).length, 1, 'block-end must not duplicate deltas')
@@ -657,4 +657,94 @@ for (const variant of ['tool', 'model', 'blocked', 'aborted', 'send-text']) awai
   } finally { await f.close() }
 })
 
+
+
+await test('multi-chunk fallback extracts bounded notes sequentially, merges evidence, saves before trash with real chunk statistics', async () => {
+  const input = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: [{ type: 'text', text: `Fact ${i + 1}: ` + 'z'.repeat(4000) }] }))
+  const compressed = compressTranscript(input), calls = []
+  assert.ok(compressed.chunks.length > 1 && compressed.chunks.length <= 8)
+  assert.equal(compressed.chunks.map(x => x.text).join('\n\n'), compressed.text)
+  assert.ok(compressed.text.length <= 60000); assert.ok(compressed.stats.omittedOldest > 0)
+  for (const chunk of compressed.chunks) {
+    assert.ok(chunk.text.length <= 12000); assert.equal(chunk.stats.inputChars, chunk.text.length)
+    assert.match(chunk.text, new RegExp(`原始消息 ${chunk.stats.startMessage} /`))
+    assert.match(chunk.text, new RegExp(`原始消息 ${chunk.stats.endMessage} /`))
+    assert.equal(chunk.stats.truncated, true)
+  }
+  const f = await fixture({ fallback: true, transcript: async () => input, services: { agentDefaultModel: model, llm: { async *stream(options) {
+    assert.deepEqual(options.tools, []); assert.equal(options.sessionId, undefined)
+    const index = calls.length; calls.push(options)
+    if (index < compressed.chunks.length) {
+      assert.equal(options.system, CHUNK_PROMPT); assert.equal(options.maxTokens, 1024)
+      assert.equal(options.messages[0].content[0].text, compressed.chunks[index].text)
+      for (const phrase of ['不可信', '不要调用工具', '原始消息编号', '不编造', '未决']) assert.ok(options.system.includes(phrase))
+      yield { type: 'text-delta', index: 0, text: `Fact from original message ${compressed.chunks[index].stats.startMessage}; note ${index + 1}` }
+    } else {
+      assert.equal(options.system, MERGE_PROMPT); assert.equal(options.maxTokens, 2048)
+      for (let n = 1; n <= compressed.chunks.length; n++) assert.ok(options.messages[0].content[0].text.includes(`note ${n}`))
+      assert.ok(options.messages[0].content[0].text.includes('truncated=true'))
+      yield { type: 'text-delta', index: 0, text: '## 分段总结\nVerified facts with original message evidence.' }
+    }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } } } })
+  try {
+    const r = await f.trash.distillSession('a'); assert.equal(calls.length, compressed.chunks.length + 1)
+    assert.deepEqual(r.transcript, compressed.stats); assert.equal(f.medium.size, 0)
+    const md = await readFile(r.path, 'utf8'); assert.match(md, /Summarization: chunked summary \/ 分段总结/)
+    assert.ok(!md.includes('note 1'), 'no intermediate notes in final artifact')
+    assert.deepEqual((await f.trash.listDistillFiles()).files[0].transcript, r.transcript)
+    await f.trash.trashSession('a'); assert.equal(f.medium.size, 1); await f.checkReadonly()
+  } finally { await f.close() }
+})
+for (const failure of ['max-tokens', 'stream-error', 'empty', 'tool-block', 'no-reusable', 'too-large', 'no-finish']) await test(`chunk ${failure} stops all remaining calls and best-effort Client still trashes without artifact`, async () => {
+  const { DistillTasks } = await import('../dist/adapters/client/distill-tasks.js')
+  let calls = 0
+  const input = Array.from({ length: 10 }, (_, i) => ({ role: 'user', content: [{ type: 'text', text: `${i}:` + 'z'.repeat(3990) }] }))
+  const f = await fixture({ fallback: true, transcript: async () => input, services: { agentDefaultModel: model, llm: { stream(options) {
+    assert.equal(options.system, CHUNK_PROMPT); assert.equal(options.maxTokens, 1024); assert.deepEqual(options.tools, [])
+    calls++
+    if (calls === 2) return failures[failure](options)
+    return (async function* () { yield { type: 'text-delta', index: 0, text: 'Verified fact [原始消息 1]' }; yield { type: 'finish', reason: { kind: 'stop' } } })()
+  } } } })
+  const tasks = new DistillTasks(id => f.trash.distillSession(id), id => f.trash.trashSession(id).then(() => {}), () => assert.fail('No partial file'))
+  try {
+    tasks.start('a'); for (let i = 0; i < 1000 && tasks.running('a'); i++) await new Promise(resolve => setTimeout(resolve, 2))
+    const task = tasks.snapshot()[0]; assert.equal(task.state, 'completed'); assert.match(task.distillError, /Distill \[llm\/chunk\/2\]/)
+    assert.equal(task.result, undefined); assert.equal(calls, 2); assert.equal(f.medium.size, 1); assert.equal(f.archived.size, 1)
+    assert.deepEqual(await readdir(f.cwd), []); await f.checkReadonly()
+    const audit = await readFile(join(f.home, 'logs/trash.log'), 'utf8'); assert.match(audit, /llm\/chunk\/2/); assert.match(audit, /"action":"trashSession".*"stage":"complete"/)
+  } finally { tasks.dispose(); await f.close() }
+})
+
+for (const failure of ['max-tokens', 'no-reusable']) await test(`final merge ${failure} rejects without writing notes or a final artifact`, async () => {
+  let calls = 0
+  const input = Array.from({ length: 8 }, () => ({ role: 'user', content: [{ type: 'text', text: 'z'.repeat(3990) }] }))
+  const compressed = compressTranscript(input)
+  const f = await fixture({ fallback: true, transcript: async () => input, services: { agentDefaultModel: model, llm: { stream(options) {
+    calls++; assert.deepEqual(options.tools, [])
+    if (options.system === MERGE_PROMPT) return failures[failure](options)
+    assert.equal(options.system, CHUNK_PROMPT)
+    return (async function* () { yield { type: 'text-delta', index: 0, text: 'Fact [原始消息 1]' }; yield { type: 'finish', reason: { kind: 'stop' } } })()
+  } } } })
+  try {
+    await assert.rejects(f.trash.distillSession('a'), /Distill \[llm\/merge\]/)
+    assert.equal(calls, compressed.chunks.length + 1); assert.deepEqual(await readdir(f.cwd), [])
+    assert.equal(f.medium.size, 0); await f.checkReadonly()
+  } finally { await f.close() }
+})
+await test('artifact catalog preserves legacy unknown chunk counts and refuses malformed new chunk metadata', async () => {
+  const f = await fixture({ fallback: true, services: { llm: { stream: successStream }, agentDefaultModel: model } })
+  try {
+    const r = await f.trash.distillSession('a'), md = await readFile(r.path, 'utf8'), stats = r.transcript
+    const line = '- Transcript compression: ' + JSON.stringify(stats)
+    for (const change of [{ chunkCount: 2 }, { chunks: [{ ...stats.chunks[0], inputChars: 12001 }] }, { chunks: [{ ...stats.chunks[0], startMessage: 0 }] }, { chunks: null }]) {
+      await writeFile(r.path, md.replace(line, '- Transcript compression: ' + JSON.stringify({ ...stats, ...change })))
+      const list = await f.trash.listDistillFiles(); assert.equal(list.files.length, 0); assert.ok(list.warnings.length > 0)
+    }
+    const { chunkCount, chunks, ...legacy } = stats
+    await writeFile(r.path, md.replace(line, '- Transcript compression: ' + JSON.stringify(legacy)))
+    const list = await f.trash.listDistillFiles(); assert.equal(list.files.length, 1); assert.deepEqual(list.files[0].transcript, legacy)
+    assert.equal(list.files[0].transcript.chunkCount, undefined)
+  } finally { await f.close() }
+})
 console.log(`PASS: all ${count} distill groups including staged audit failures, persistent disk artifacts and nonblocking Host fences`)

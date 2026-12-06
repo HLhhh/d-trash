@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { DistillResult, TranscriptStats } from './types.js';
-import { compressTranscript, type TranscriptReader, type TranscriptExclusions } from './distill-transcript.js';
+import { compressTranscript, type TranscriptReader, type TranscriptExclusions, type CompressedTranscript } from './distill-transcript.js';
 export interface DistillSource {
     id: SessionId;
     title: string;
@@ -17,7 +17,7 @@ export interface DistillSource {
 export type { ResolveAgent } from './distill-turn.js';
 import { distillTurn, DistillTurnError, validateSummary, type ResolveAgent, type DistillAgent } from './distill-turn.js';
 export interface DistillLlm {
-    summarize(text: string, signal: AbortSignal): Promise<{
+    summarize(text: string, signal: AbortSignal, phase?: 'chunk' | 'merge'): Promise<{
         body: string;
         provider: string;
         model: string;
@@ -284,20 +284,39 @@ export class SessionDistiller {
                 stage = 'llm/transcript';
                 await validateOutputParent(directory, source.protectedHome);
                 signal.throwIfAborted();
-                const compressed: {
-                    text: string;
-                    stats: TranscriptStats;
-                } = compressTranscript(await abortable(this.readFallbackTranscript(id, signal, exclusions), signal), exclusions);
+                const compressed: CompressedTranscript = compressTranscript(await abortable(this.readFallbackTranscript(id, signal, exclusions), signal), exclusions);
                 transcript = compressed.stats;
                 signal.throwIfAborted();
                 stage = 'llm';
                 await validateOutputParent(directory, source.protectedHome);
                 signal.throwIfAborted();
+                let input: string = compressed.text;
+                let phase: 'merge' | undefined;
+                if (compressed.chunks.length > 1) {
+                    const notes: string[] = [];
+                    for (const [index, chunk] of compressed.chunks.entries()) {
+                        stage = `llm/chunk/${index + 1}`;
+                        await validateOutputParent(directory, source.protectedHome);
+                        signal.throwIfAborted();
+                        const extracted: Awaited<ReturnType<DistillLlm['summarize']>> = await abortable(this.getLlm().summarize(chunk.text, signal, 'chunk'), signal);
+                        signal.throwIfAborted();
+                        validateSummary(extracted.body);
+                        if (extracted.body.length > 6000) {
+                            throw new Error('LLM chunk notes exceed output limit');
+                        }
+                        notes.push(`[分段 ${index + 1}/${compressed.chunks.length}; 原始消息 ${chunk.stats.startMessage}-${chunk.stats.endMessage}; truncated=${chunk.stats.truncated}]\n${extracted.body.trim()}`);
+                    }
+                    input = notes.join('\n\n');
+                    phase = 'merge';
+                    stage = 'llm/merge';
+                    await validateOutputParent(directory, source.protectedHome);
+                    signal.throwIfAborted();
+                }
                 const summary: {
                     body: string;
                     provider: string;
                     model: string;
-                } = await abortable(this.getLlm().summarize(compressed.text, signal), signal);
+                } = await abortable(this.getLlm().summarize(input, signal, phase), signal);
                 signal.throwIfAborted();
                 body = summary.body.trim();
                 provider = summary.provider;
@@ -334,7 +353,7 @@ export class SessionDistiller {
             }
             try {
                 signal.throwIfAborted();
-                await this.writeArtifact(handle, `# Session distillation\n\n- Session ID: ${JSON.stringify(id)}\n- Title: ${JSON.stringify(source.title)}\n- Session time: ${new Date(source.createdAt).toISOString()}\n- Generated at: ${now}\n- Mode: ${mode}\n- Source: ${getArtifactSource(mode)}\n- Provider: ${JSON.stringify(getSelectedName(provider))}\n- Model: ${JSON.stringify(getSelectedName(model))}\n- Transcript compression: ${getTranscriptDescription(transcript)}\n- Request ID: ${getRequestDescription(requestId)}\n- Distillation type: session core\n\n${body}\n`, signal);
+                await this.writeArtifact(handle, `# Session distillation\n\n- Session ID: ${JSON.stringify(id)}\n- Title: ${JSON.stringify(source.title)}\n- Session time: ${new Date(source.createdAt).toISOString()}\n- Generated at: ${now}\n- Mode: ${mode}\n- Source: ${getArtifactSource(mode)}\n- Provider: ${JSON.stringify(getSelectedName(provider))}\n- Model: ${JSON.stringify(getSelectedName(model))}\n- Transcript compression: ${getTranscriptDescription(transcript)}\n- Summarization: ${getSummarizationDescription(transcript)}\n- Request ID: ${getRequestDescription(requestId)}\n- Distillation type: session core\n\n${body}\n`, signal);
                 signal.throwIfAborted();
                 await handle.close();
                 signal.throwIfAborted();
@@ -425,4 +444,14 @@ function getModeDescription(mode?: DistillResult['mode']): string {
         return ` [mode=${mode}]`;
     }
     return '';
+}
+
+function getSummarizationDescription(transcript: TranscriptStats | null): string {
+    if (transcript === null) {
+        return 'source session context';
+    }
+    if (transcript.chunkCount !== undefined && transcript.chunkCount > 1) {
+        return `chunked summary / 分段总结 (${transcript.chunkCount} chunks)`;
+    }
+    return 'single chunk summary (1 chunk)';
 }

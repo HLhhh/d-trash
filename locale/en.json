@@ -39,12 +39,12 @@
     "clipboardUnavailable": "Clipboard access is unavailable in this context.",
     "copyErrorUnknown": "Clipboard write failed without an error message.",
     "copyManually": "Full ID selected below. Press Cmd/Ctrl+C to copy.",
-    "distillConfirm": "Distill first? This may add a question and answer to the session; an unavailable or busy agent, or concurrent input, automatically uses a filtered read-only LLM summary.",
+    "distillConfirm": "Distill first? This may add a question and answer to the session; an unavailable or busy agent, or concurrent input, automatically uses a filtered read-only LLM summary. Distillation failure still moves directly to trash and shows the failure stage/reason.",
     "distillAndTrash": "Distill and move to trash",
     "trashDirect": "Move directly",
     "distillTrashAnyway": "Still move directly",
     "distillRunning": "Distilling and saving Markdown…",
-    "distillFailed": "Distillation failed. The session was not moved to trash. An already sent distillation turn may remain or continue; the plugin does not cancel the conversation. Retry or choose to move directly: {reason}",
+    "distillFailed": "Distillation failed; moved directly to trash (no distillation file saved): {reason}",
     "distillFileHint": "Saved Markdown path",
     "distillSaved": "Distillation artifacts",
     "distillModeLlm": "Source: plugin LLM summary (filtered transcript)",
@@ -60,6 +60,10 @@
     "distillFilesFailed": "Could not load all distillation artifacts: {reason}",
     "distillFilesEmpty": "No saved distillation artifacts found.",
     "distillStatsDetail": "Text messages: {text} · Oldest omitted: {omitted} · Truncated messages: {truncatedMessages} · Input characters: {chars}",
-    "distillRetryHint": "Busy sessions or concurrent input automatically use a read-only LLM summary. If generation fails, retry checks all gates again; an idle session receives a new distillation request."
+    "distillRetryHint": "Retry only moves to trash again, without repeating distillation. Any saved Markdown is retained.",
+    "distillFailureReason": "Distillation failed (stage/reason): {reason}",
+    "distillChunked": "Chunked summary: {count} chunks",
+    "distillSingle": "Single chunk summary: {count} chunk",
+    "distillChunkRange": "Original messages {start}–{end} ({chars} characters, truncated/omitted: {truncated})"
   }
 }

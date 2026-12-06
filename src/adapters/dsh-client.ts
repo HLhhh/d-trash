@@ -181,9 +181,14 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
 
       function DistillReceipt({ result, t }: { result: Pick<DistillResult, 'mode' | 'transcript'>; t: Translate }): Element {
         const stats = result.transcript
+        const chunkDescription = stats?.chunkCount
+          ? ` · ${t(stats.chunkCount > 1 ? 'distillChunked' : 'distillSingle', { count: String(stats.chunkCount) })} · ${(stats.chunks ?? []).map(chunk => t('distillChunkRange', {
+            start: String(chunk.startMessage), end: String(chunk.endMessage), chars: String(chunk.inputChars),
+            truncated: t(chunk.truncated ? 'distillYes' : 'distillNo') })).join('; ')}` : ''
         return h('span', null, t(result.mode === 'llm' ? 'distillModeLlm' : 'distillModeSession'),
           stats ? ` · ${t('distillStats', { original: String(stats.originalMessages), retained: String(stats.retainedMessages),
-            truncated: t(stats.truncated ? 'distillYes' : 'distillNo') })} · ${t('distillStatsDetail', { text: String(stats.textMessages), omitted: String(stats.omittedOldest), truncatedMessages: String(stats.truncatedMessages), chars: String(stats.inputChars) })}` : ` · ${t('distillStatsHost')}`)
+            truncated: t(stats.truncated ? 'distillYes' : 'distillNo') })} · ${t('distillStatsDetail', { text: String(stats.textMessages), omitted: String(stats.omittedOldest),
+              truncatedMessages: String(stats.truncatedMessages), chars: String(stats.inputChars) })}${chunkDescription}` : ` · ${t('distillStatsHost')}`)
       }
 
       function TrashIcon({ size = 14 }: { size?: number } = {}): Element {
@@ -401,14 +406,15 @@ export default function registerTrashClient(contribution: TypertRemoteContributi
                   onClick: () => setConfirmation({ kind: 'empty' }) }, t('emptyTrash')))),
             h('p', { className: 'trash-panel-note' }, t('physicalDeletion')),
             h('div', { className: 'trash-distill-tasks', 'aria-label': t('distillTasks') },
-              ...tasks.filter(task => task.state !== 'completed').map(task => h('div', { key: task.sessionId, className: 'trash-panel-confirm' },
+              ...tasks.filter(task => task.state !== 'completed' || task.distillError !== undefined).map(task => h('div', { key: task.sessionId, className: 'trash-panel-confirm' },
                 h('code', null, task.sessionId),
-                task.state !== 'failed' ? h('p', { role: 'status' }, t(task.state === 'distilling' ? 'distillRunning' : 'moving'))
+                task.state === 'completed' ? h('p', { role: 'status' }, t('distillFailed', { reason: task.distillError ?? '' }))
+                  : task.state !== 'failed' ? h('p', { role: 'status' }, t(task.state === 'distilling' ? 'distillRunning' : 'moving'))
                   : h('div', null, h('p', { role: 'alert', className: 'trash-error' },
-                    t(task.result || task.direct ? 'moveFailed' : 'distillFailed', { reason: task.error ?? '' })),
+                    t('moveFailed', { reason: task.error ?? '' })),
+                    task.distillError !== undefined && h('p', { className: 'trash-panel-note' }, t('distillFailureReason', { reason: task.distillError })),
                     h('p', { className: 'trash-panel-note' }, t('distillRetryHint')),
-                    h('button', { type: 'button', className: 'trash-retry', onClick: () => background.start(task.sessionId) }, t('distillRetry')),
-                    h('button', { type: 'button', onClick: () => background.start(task.sessionId, true) }, t('distillTrashAnyway'))),
+                    h('button', { type: 'button', className: 'trash-retry', onClick: () => background.start(task.sessionId) }, t('distillRetry'))),
                 task.result && h('input', { readOnly: true, value: task.result.path, title: task.result.path,
                   'aria-label': t('distillFileHint'), onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select() })))),
             h('div', { className: 'trash-saved' },

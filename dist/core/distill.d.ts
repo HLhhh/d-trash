@@ -13,7 +13,7 @@ export interface DistillSource {
 export type { ResolveAgent } from './distill-turn.js';
 import { type ResolveAgent } from './distill-turn.js';
 export interface DistillLlm {
-    summarize(text: string, signal: AbortSignal): Promise<{
+    summarize(text: string, signal: AbortSignal, phase?: 'chunk' | 'merge'): Promise<{
         body: string;
         provider: string;
         model: string;

@@ -197,3 +197,14 @@ Node与Electron各执行：platform 4通过/6项Windows专属SKIP；system-trash
 ## 2026-12-03 提炼 UX 补充验证
 
 以上 2026-12-02 矩阵/39 项变异的计数与执行记录是历史证据，本轮不声称重跑全部变异。当前 PLAN 末节替代旧对话框等待/phase-only 审计/内存回执约束。scripts/distill-regressions.mjs 新增逐类 turn 失败审计、目录聚合/持久目录重建与 Host 非阻塞屏障；scripts/distill-tasks-regressions.mjs 验证共享任务、保存后重试及 Client 卸载；client-panel-regressions 验证立即关框、面板进度/失败/显式操作/跨行去重/刷新及路径选择。discovery 使用安装版 rc.5 真实 Session/Cordis/JSONL 与合成 sender/adapter，并核对第七个 listDistillFiles Remote 和目录登记重载。命令及 PASS/SKIP 证据见本地 CODEX_DISTILL_UX.md，三项人工 gap 保留。
+
+
+## 2026-12-06 当前语义补充（best-effort 与 LLM 分段）
+
+上方 2026-12-02 矩阵与历史执行记录保留作为历史证据；D03 的「失败须另选直接收进」已废弃，以 PLAN 末节为准。Client 提炼成功先保存 md 再收进；提炼失败仍调用 trashSession，完成后提示阶段/原因、不伪造产物，收进失败仅重试收进。Host 单独 distillSession 失败仍无 marker，不能把它与 Client best-effort 编排混为一谈；Client 完整卸载仍停止后续收进。
+
+- `distill-tasks-regressions` / `client-panel-regressions`：单次提炼失败自动收进、无文件、双语完成提示；收进失败与提炼失败同时存在时优先报收进失败且保留提炼原因；重试不重复提炼；直接收进零提炼；成功先存盘再收进；卸载忽略迟到。
+- `distill-regressions`：单块一次、分块≤12000/≤8且原始编号完整、顺序提取与最终汇总 prompt/工具/token限制、chunkCount/chunks统计、块失败和最终汇总失败无半成品；块失败经生产 Client任务仍收进；磁盘新统计校验与旧产物未知块数兼容。
+- `e2e-real`：增加大转录分块→最终汇总→存md→收进，以及第二块 max-tokens→仍收进且可见阶段/原因。路径/空摘要也改为失败仍收进；完整 Host/Client 重载后四份产物、七条marker。同session审计为distill/failed→trashSession/complete，不伪造提炼成功。
+
+本轮 build/test/安装版rc.5 discovery/Electron隔离E2E/pack证据见本地 CODEX_BESTEFFORT_CHUNK.md。原矩阵人工gap与历史变异计数不改变，本轮未复跑历史变异；不改真实profile、会话或真实系统废纸篓，不调用真实模型。

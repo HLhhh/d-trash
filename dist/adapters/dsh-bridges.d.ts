@@ -40,7 +40,7 @@ export interface LlmStreamService {
 export declare function sessionServices(ctx: Context): {
     resolveAgent: ResolveAgent;
 };
-/** One auxiliary call, without an Agent, session id, tool executor, or source write. */
+/** Bounded auxiliary calls, without an Agent, session id, tool executor, or source write. */
 export declare function llmService(ctx: Context): DistillLlm;
 /** Detached derived surface, not the live SessionStore; only used for fallback. */
 export declare function transcriptReader(persistence: () => SessionPersistence): TranscriptReader;

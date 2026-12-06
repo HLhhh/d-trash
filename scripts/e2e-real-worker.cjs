@@ -15,7 +15,8 @@ const home = path.join(temporary, 'home'), directory = path.join(home, 'profiles
 const sourceProfile = process.env.DSH_PROFILE_DIR
 const realModel = process.argv.includes('--real-model')
 const checks = [], contexts = [], mounts = [], sources = new Map(), agents = new Map(), modes = new Map(), wire = []
-const fallbackInputs = []
+const fallbackInputs = [], fallbackCalls = []
+let chunkFailureCalls = 0
 const protectedFiles = ['package.json', 'cordis.patch.yml', 'cordis.yml', 'pnpm-lock.yaml'].map(name => path.join(sourceProfile, name))
 const hashes = () => protectedFiles.map(file => [file, fs.existsSync(file) ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null])
 const before = hashes()
@@ -52,10 +53,11 @@ async function bootHost(seed = false) {
     await installed('@deepseek-ai/dsh-session-persistence-jsonl').apply(seedContext, { root: path.join(home, 'sessions'), compression: 'none' })
     persistence = seedContext.get('sessionPersistence')
     const { Session } = installed('@deepseek-ai/dsh-session')
-    for (const id of ['direct', 'success', 'concurrent', 'busy', 'path', 'empty']) {
+    for (const id of ['direct', 'success', 'concurrent', 'busy', 'path', 'empty', 'chunk', 'chunk-failure']) {
       const base = Session.create(`e2e-${id}`)
       const session = Session.create(base.id, undefined, { ...base.header, cwd: home })
       session.append('user/message', { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Synthetic test: save Markdown before archiving; retain workspace files.' }] }, { surfaceOp: 'append' })
+      if (id.startsWith('chunk')) for (let n = 0; n < 24; n++) session.append('user/message', { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `${id === 'chunk-failure' ? 'CHUNK_FAIL_INPUT' : 'CHUNK_SUCCESS_INPUT'} fact ${n + 1}: ` + 'v'.repeat(3870) }] }, { surfaceOp: 'append' })
       const writer = await persistence.create(session.header)
       try { await writer.append(session.snapshotEvents()); await writer.flush() } finally { await writer.close() }
       sources.set(session.id, (await persistence.stat(session.id)).location.path)
@@ -76,6 +78,7 @@ async function bootHost(seed = false) {
   assert.equal(process.platform, 'darwin', 'This journey requires real macOS rename; other platforms fail explicitly')
   const llm = host.get('llm')
   const { TURN_PROMPT } = await import('../dist/core/distill-turn.js')
+  const { CHUNK_PROMPT, MERGE_PROMPT } = await import('../dist/core/distill-transcript.js')
   host.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'e2e', model: realModel ? process.env.DSH_E2E_MODEL : 'deterministic' }) })
   const { LlmAdapter } = installed('@deepseek-ai/dsh-llm')
   class Adapter extends LlmAdapter {
@@ -85,6 +88,15 @@ async function bootHost(seed = false) {
       if (input.includes('[原始消息 ')) {
         assert.ok(!input.includes(TURN_PROMPT)); assert.doesNotMatch(input, /POLLUTED_EXTERNAL|d-trash-distill-/)
         fallbackInputs.push(input)
+      }
+      if (options.system) {
+        fallbackCalls.push({ phase: options.system === CHUNK_PROMPT ? 'chunk' : options.system === MERGE_PROMPT ? 'merge' : 'single', chars: input.length, maxTokens: options.maxTokens })
+        assert.equal(options.maxTokens, options.system === CHUNK_PROMPT ? 1024 : 2048)
+        if (options.system === CHUNK_PROMPT) assert.ok(input.length <= 12000)
+        if (options.system === CHUNK_PROMPT && input.includes('CHUNK_FAIL_INPUT') && ++chunkFailureCalls === 2) {
+          yield { type: 'text-delta', index: 0, text: 'Partial notes must never be saved' }
+          yield { type: 'finish', reason: { kind: 'max-tokens' } }; return
+        }
       }
       let body = '## Verified workflow\nSave Markdown before archiving.\n\n## Evidence\nThe synthetic user requested that order.\n\n## Open questions\nNone.'
       if (realModel) {
@@ -273,29 +285,55 @@ async function main() {
     const file = (await api.listDistillFiles()).value.files.find(row => row.sessionId === id); assert.equal(file.mode, 'llm')
     return { mode: file.mode, sends: 0, activeAndPendingInputRetained: true }
   })
-  for (const kind of ['path', 'empty']) await check(`Client ${kind} failure retains state; one-click idle retry rechecks gates`, async () => {
+  await check('large transcript chunk extraction + final merge saves Markdown before automatic trash', async () => {
+    const id = 'e2e-chunk', { agent } = await host.get('sessionController').resolveAgent(id), before = fallbackCalls.length
+    agent.status = 'running'; client.choose(id, 'distillAndTrash')
+    await until(async () => (await rows()).some(([key]) => key === id), 'chunked summary and trash')
+    const file = (await api.listDistillFiles()).value.files.find(row => row.sessionId === id); assert.ok(file)
+    const stats = file.transcript, calls = fallbackCalls.slice(before)
+    assert.ok(stats.chunkCount > 1 && stats.chunkCount <= 8); assert.equal(calls.length, stats.chunkCount + 1)
+    assert.equal(calls.at(-1).phase, 'merge'); assert.equal(calls.filter(c => c.phase === 'chunk').length, stats.chunkCount)
+    assert.equal(stats.chunks.length, stats.chunkCount); assert.ok(stats.chunks.every(c => c.inputChars <= 12000 && c.startMessage <= c.endMessage))
+    assert.match(fs.readFileSync(file.path, 'utf8'), /Summarization: chunked summary \/ 分段总结/)
+    await until(() => text(panel.render()).includes(client.t('distillChunked', { count: String(stats.chunkCount) })), 'chunked receipt')
+    const audit = fs.readFileSync(path.join(home, 'logs/trash.log'), 'utf8').trim().split('\n').map(JSON.parse).filter(row => row.sessionId === id)
+    assert.ok(audit.findIndex(row => row.action === 'trashSession' && row.stage === 'complete') > audit.findIndex(row => row.action === 'distill' && row.stage === 'completed'))
+    assert.equal(agent.sent.length, 0); agent.status = 'idle'
+    return { mode: file.mode, stats, calls, savedBeforeTrash: true, clientChunkedReceipt: true, sends: 0 }
+  })
+  await check('chunk failure still moves directly to trash with phase/reason and no artifact', async () => {
+    const id = 'e2e-chunk-failure', { agent } = await host.get('sessionController').resolveAgent(id), before = fallbackCalls.length
+    agent.status = 'running'; client.choose(id, 'distillAndTrash')
+    await until(async () => (await rows()).some(([key]) => key === id), 'failed chunk still trashes')
+    await until(() => text(panel.render()).includes('提炼失败，已直接收进') && text(panel.render()).includes('llm/chunk/2'), 'best-effort failure receipt')
+    assert.ok(text(panel.render()).includes('max-tokens'))
+    assert.equal(fallbackCalls.length - before, 2); assert.equal(chunkFailureCalls, 2)
+    assert.equal((await api.listDistillFiles()).value.files.some(row => row.sessionId === id), false)
+    const audit = fs.readFileSync(path.join(home, 'logs/trash.log'), 'utf8').trim().split('\n').map(JSON.parse).filter(row => row.sessionId === id)
+    const failed = audit.findIndex(row => row.action === 'distill' && row.stage === 'failed' && /llm\/chunk\/2.*max-tokens/.test(row.reason))
+    assert.ok(failed >= 0); assert.ok(audit.findIndex(row => row.action === 'trashSession' && row.stage === 'complete') > failed)
+    assert.ok(registry.archivedSessionIds.includes(id)); assert.ok(fs.existsSync(sources.get(id))); assert.ok(registry.list().some(w => w.sessionIds.includes(id)))
+    agent.status = 'idle'
+    return { calls: 2, noMerge: true, noArtifact: true, marker: true, archived: true, phase: 'llm/chunk/2', reason: 'max-tokens', failureReceipt: true, retainedSourceAndMembership: true }
+  })
+  for (const kind of ['path', 'empty']) await check(`Client ${kind} distillation failure still trashes without artifact`, async () => {
     const id = `e2e-${kind}`
-    // Block the validated fallback with a file; configured cwd is protected.
     const output = path.join(temporary, 'd-trash-distill'), parked = path.join(temporary, 'parked-output')
     if (kind === 'path') { fs.renameSync(output, parked); fs.writeFileSync(output, 'synthetic path denial') } else modes.set(id, kind)
     client.choose(id, 'distillAndTrash')
     const expected = kind === 'path' ? /请配置 distillDir/ : /No assistant text summary/
-    await until(() => expected.test(text(panel.render())), `${kind} failure UI`)
-    await agents.get(id)?.job; await assertUntouched(id)
+    await until(() => expected.test(text(panel.render())) && text(panel.render()).includes('提炼失败，已直接收进'), `${kind} failure UI`)
+    await until(async () => (await rows()).some(([key]) => key === id), 'best-effort trash')
+    await agents.get(id)?.job
     assert.equal((await api.listDistillFiles()).value.files.some(file => file.sessionId === id), false)
     if (kind === 'path') { assert.equal(agents.has(id), false); fs.unlinkSync(output); fs.renameSync(parked, output) }
-    else {
-      const agent = agents.get(id); assert.equal(agent.status, 'idle')
-      assert.equal(agent.sent.length, 1)
-    }
-    modes.delete(id); client.retry(id)
-    await until(async () => (await rows()).some(([key]) => key === id), 'retry automatic trash'); await agents.get(id).job
-    assert.ok(registry.archivedSessionIds.includes(id))
-    if (kind !== 'path') { const sent = agents.get(id).sent; assert.equal(sent.length, 2); assert.notEqual(sent[0], sent[1]) }
-    const audit = fs.readFileSync(path.join(home, 'logs/trash.log'), 'utf8').trim().split('\n').map(JSON.parse)
-    assert.ok(audit.some(x => x.sessionId === id && x.action === 'distill' && x.stage === 'failed' && expected.test(x.reason)))
-    assert.ok(audit.some(x => x.sessionId === id && x.action === 'distill' && x.stage === 'completed'))
-    return { sessionId: id, rejectedWithoutMarkerArchiveOrFile: true, retainedMembershipAndSource: true, retryCompletedAndTrashed: true, requestIds: agents.get(id).sent, failure: audit.find(x => x.sessionId === id && x.action === 'distill' && x.stage === 'failed').reason }
+    else { assert.equal(agents.get(id).status, 'idle'); assert.equal(agents.get(id).sent.length, 1) }
+    assert.ok(registry.archivedSessionIds.includes(id)); assert.ok(fs.existsSync(sources.get(id))); assert.ok(registry.list().some(w => w.sessionIds.includes(id)))
+    const audit = fs.readFileSync(path.join(home, 'logs/trash.log'), 'utf8').trim().split('\n').map(JSON.parse).filter(x => x.sessionId === id)
+    assert.ok(audit.some(x => x.action === 'distill' && x.stage === 'failed' && expected.test(x.reason)))
+    assert.ok(!audit.some(x => x.action === 'distill' && x.stage === 'completed'))
+    assert.ok(audit.some(x => x.action === 'trashSession' && x.stage === 'complete'))
+    return { sessionId: id, noArtifact: true, marker: true, archived: true, retainedMembershipAndSource: true, failure: audit.find(x => x.action === 'distill' && x.stage === 'failed').reason }
   })
   await check('removeFromTrash uses real macOS exclusive rename into temporary .Trash', async () => {
     const id = 'e2e-direct', source = path.dirname(sources.get(id)), beforeFiles = fs.readdirSync(source)
@@ -318,19 +356,19 @@ async function main() {
     return { destination: path.join(temporary, '.Trash', destinations[0]), sourceAbsent: true, lockRetained: true, dev: identity.dev, ino: identity.ino, payloadHashesMatch: true, fileCount: beforeFiles.length, stages: audit.map(row => row.stage) }
   })
   await check('full Host/Client reload preserves disk artifacts, archive and markers', async () => {
-    const files = (await api.listDistillFiles()).value.files; assert.equal(files.length, 5)
+    const files = (await api.listDistillFiles()).value.files; assert.equal(files.length, 4)
     for (const a of agents.values()) await a.job
     for (const mount of mounts.splice(0)) mount.unmount()
     await browser.fiber.dispose(); await host.fiber.dispose(); agents.clear()
     await bootHost(); client = await bootClient()
     const reloaded = await api.listDistillFiles(); assert.equal(reloaded.ok, true); assert.deepEqual(reloaded.value.files, files)
-    assert.equal((await rows()).length, 5)
+    assert.equal((await rows()).length, 7)
     await until(() => text(panel.render()).includes(path.basename(files[0].path)), 'reloaded Client artifact view')
     // Discovery remains independent of the best-effort directory registry.
     fs.unlinkSync(path.join(home, 'logs/trash-distill-directories.jsonl')); host.get('trash').core.distillFiles.directories.clear()
     assert.deepEqual((await api.listDistillFiles()).value.files, files)
     assert.ok(wire.some(x => x.endpoint === 'trash/distillSession')); assert.ok(wire.some(x => x.endpoint === 'trash/removeFromTrash'))
-    return { artifacts: files.length, markers: 5, rpcEndpoints: [...new Set(wire.map(x => x.endpoint))], transport: 'generated Client → installed Connection client envelopes → local Fetch Request/Response carrier → installed HostConnection routing → Gateway → strict Typert → Host' }
+    return { artifacts: files.length, markers: 7, rpcEndpoints: [...new Set(wire.map(x => x.endpoint))], transport: 'generated Client → installed Connection client envelopes → local Fetch Request/Response carrier → installed HostConnection routing → Gateway → strict Typert → Host' }
   })
 }
 let failure

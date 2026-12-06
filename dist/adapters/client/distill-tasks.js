@@ -27,28 +27,35 @@ export class DistillTasks {
         const previous = this.tasks.get(id);
         const result = previous?.state === 'failed' ? previous.result : undefined;
         direct ||= previous?.state === 'failed' && previous.direct;
-        this.publish({ sessionId: id, state: direct || result ? 'moving' : 'distilling', result, direct });
-        void this.execute(id, result, direct);
+        const distillError = previous?.state === 'failed' ? previous.distillError : undefined;
+        this.publish({ sessionId: id, state: direct || result || distillError !== undefined ? 'moving' : 'distilling', result, direct, distillError });
+        void this.execute(id, result, direct, distillError);
         return true;
     }
-    async execute(id, result, direct) {
+    async execute(id, result, direct, distillError) {
         try {
-            if (!direct && !result) {
-                result = await this.distill(id);
+            if (!direct && !result && distillError === undefined) {
+                try {
+                    result = await this.distill(id);
+                }
+                catch (error) {
+                    distillError = message(error);
+                }
                 if (this.stopped)
                     return;
-                this.saved();
+                if (result)
+                    this.saved();
             }
             if (this.stopped)
                 return;
-            this.publish({ sessionId: id, state: 'moving', result, direct });
+            this.publish({ sessionId: id, state: 'moving', result, direct, distillError });
             await this.move(id);
             if (!this.stopped)
-                this.publish({ sessionId: id, state: 'completed', result, direct });
+                this.publish({ sessionId: id, state: 'completed', result, direct, distillError });
         }
         catch (error) {
             if (!this.stopped)
-                this.publish({ sessionId: id, state: 'failed', result, direct, error: message(error) });
+                this.publish({ sessionId: id, state: 'failed', result, direct, distillError, error: message(error) });
         }
     }
     dispose() { this.stopped = true; this.listeners.clear(); }
