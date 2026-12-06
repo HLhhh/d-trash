@@ -84,6 +84,58 @@ await test('success uses only our identified turn, excluding old, foreign and la
     await f.trash.trashSession('a'); assert.equal(f.medium.size, 1)
   } finally { await f.close() }
 })
+const injectedContexts = [
+  { source: { kind: 'agent-instructions', form: 'instructions' }, text: 'INSTRUCTIONS_PAYLOAD' },
+  { source: { kind: 'runtime-context', form: 'snapshot', sections: ['cwd', 'sandbox'] }, text: 'RUNTIME_PAYLOAD' },
+  { source: { kind: 'skill-catalog', form: 'catalog', update: true, entries: ['synthetic-skill'] }, text: 'CATALOG_PAYLOAD' },
+  { source: { kind: 'time-context', form: 'snapshot', sections: ['time', 'timezone'] }, text: 'TIME_PAYLOAD' },
+  { source: { kind: 'future-producer' }, text: 'UNKNOWN_PAYLOAD' },
+].map(({ source, text }) => ({ id: source.kind, role: 'user', source, content: [{ type: 'text', text }] }))
+for (const position of ['before-request', 'after-request', 'before-end']) await test(`runtime context ${position} preserves session Markdown without transcript or LLM`, async () => {
+  const f = await fixture({ transcript() { assert.fail('Context injection must not read transcript') },
+    services: { agentDefaultModel: model, llm: { stream() { assert.fail('Context injection must not call LLM') } } } })
+  try {
+    const a = f.agents.get('a'), emit = a.emit
+    a.emit = (type, data, session) => {
+      if ((position === 'before-request' && type === 'user/message') || (position === 'before-end' && type === 'turn/end')) {
+        for (const context of injectedContexts) emit('user/message', context)
+      }
+      emit(type, data, session)
+      if (position === 'after-request' && type === 'user/message') {
+        for (const context of injectedContexts) emit('user/message', context)
+      }
+    }
+    const result = await f.trash.distillSession('a')
+    assert.equal(result.mode, 'session'); assert.equal(result.transcript, null)
+    const md = await readFile(result.path, 'utf8')
+    assert.match(md, /## Core a/); assert.doesNotMatch(md, /PAYLOAD/)
+    assert.equal(a.listeners.size, 0); await f.checkReadonly()
+  } finally { await f.close() }
+})
+for (const source of [{ kind: 'user' }, {}, undefined]) await test(`external input source ${JSON.stringify(source)} still triggers concurrency`, async () => {
+  const f = await fixture({ turnOnly: true, answer: async (a) => {
+    a.emit('user/message', { id: 'external-human-or-im', role: 'user', source })
+    return [{ type: 'text', text: 'Must not save contaminated answer' }]
+  } })
+  try {
+    await assert.rejects(f.trash.distillSession('a'), /Concurrent input/)
+    assert.deepEqual(await readdir(f.cwd), [])
+  } finally { await f.close() }
+})
+await test('transcript excludes injected producers while preserving dialogue and original message counts', async () => {
+  const input = [...injectedContexts,
+    { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Human or IM input' }] },
+    { role: 'user', content: [{ type: 'text', text: 'Legacy input' }] },
+    { role: 'user', source: {}, content: [{ type: 'text', text: 'Missing kind input' }] },
+    { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: 'Verified answer' }] }]
+  const result = compressTranscript(input)
+  assert.equal(result.stats.originalMessages, input.length); assert.equal(result.stats.textMessages, 4)
+  assert.equal(result.stats.retainedMessages, 4); assert.equal(result.stats.truncatedMessages, 0)
+  assert.doesNotMatch(result.text, /PAYLOAD/)
+  for (const text of ['Human or IM input', 'Legacy input', 'Missing kind input', 'Verified answer']) assert.ok(result.text.includes(text))
+  assert.match(result.text, /原始消息 6 \/ user/)
+  assert.doesNotMatch(result.chunks.map(chunk => chunk.text).join(''), /PAYLOAD/)
+})
 await test('active and pending sessions automatically use LLM without sending or clearing the inbox', async () => {
   for (const field of ['status', 'nextTurn', 'nextStep']) {
     let calls = 0

@@ -3,6 +3,9 @@ import type { TranscriptStats, TranscriptChunkStats } from './types.js';
 export interface TranscriptMessage {
     id?: string;
     role: string;
+    source?: {
+        kind?: string;
+    };
     content: readonly {
         type: string;
         text?: string;
