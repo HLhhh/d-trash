@@ -89,7 +89,7 @@ export async function distillTurn(agent, signal) {
                             turn = activeTurn;
                             isOwned = true;
                         }
-                        else if (turn !== undefined && getTurn(data.turn, activeTurn) === turn) {
+                        else if (isInjectedContext(data.source) === false && turn !== undefined && getTurn(data.turn, activeTurn) === turn) {
                             invalidate('Concurrent input entered the distillation turn; wait until the session is idle, then retry', true);
                         }
                     }
@@ -203,6 +203,18 @@ export async function distillTurn(agent, signal) {
             }
         }
     }
+}
+/** DSH injects per-turn context as user messages; producer kind, not role/form,
+ * distinguishes this context from human/IM input. Unknown producers fall through;
+ * legacy messages without source/kind remain eligible for concurrency checks. */
+export function isInjectedContext(source) {
+    if (source === null || source === undefined) {
+        return false;
+    }
+    if (source.kind === null || source.kind === undefined) {
+        return false;
+    }
+    return source.kind !== 'user';
 }
 function getTurn(turn, activeTurn) {
     if (turn !== null && turn !== undefined) {

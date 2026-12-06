@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Distillation now saves completed source-session answers despite DSH runtime context injection, and excludes injected context from LLM transcripts. Real user/IM input and legacy messages still trigger concurrency checks; model/tool failure and fallback rules are unchanged. Synthetic timing/source regressions and isolated build/full-suite/discovery/Electron checks cover the fix; live-model/GUI acceptance remains separate.
+
 - LLM distillation now requests shorter summaries within explicit output budgets: chunk notes use at most 6 points/400 characters and single/merged summaries 800 characters, with increased token headroom. Budget consistency and defensive output-limit regressions plus isolated Electron E2E cover the change. Truncated notes still fail without partial files, and best-effort moves remain unchanged; live-model quality/cost acceptance remains separate.
 
 - Distill and move to trash now attempts the move even when distillation fails, showing the failure stage/reason without inventing a file; move retries do not repeat distillation. Large LLM transcripts use bounded chunk extraction followed by a final summary, with chunk ranges/truncation in artifacts and receipts. Isolated regressions and installed-Electron E2E cover success-before-move and chunk-failure direct moves; real profile/session writes and live-model/GUI acceptance remain outside this delivery.

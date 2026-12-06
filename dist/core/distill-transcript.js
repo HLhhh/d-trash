@@ -1,4 +1,4 @@
-import { TURN_PROMPT } from './distill-turn.js';
+import { TURN_PROMPT, isInjectedContext } from './distill-turn.js';
 export function isDistillRequest(message, requestId) {
     if (message.role !== 'user') {
         return false;
@@ -40,6 +40,9 @@ export function compressTranscript(messages, exclusions) {
     const rows = [];
     messages.forEach((message, index) => {
         if (message.role !== 'user' && message.role !== 'assistant') {
+            return;
+        }
+        if (message.role === 'user' && isInjectedContext(message.source)) {
             return;
         }
         let requestId;

@@ -17,6 +17,9 @@ export interface TurnEvent {
     data: {
         turn?: number;
         id?: string;
+        source?: {
+            kind?: string;
+        };
         interrupted?: boolean;
         reason?: {
             kind: string;
@@ -77,4 +80,8 @@ export declare function distillTurn(agent: DistillAgent, signal: AbortSignal): P
     body: string;
     requestId: string;
 }>;
+/** DSH injects per-turn context as user messages; producer kind, not role/form,
+ * distinguishes this context from human/IM input. Unknown producers fall through;
+ * legacy messages without source/kind remain eligible for concurrency checks. */
+export declare function isInjectedContext(source: TurnEvent['data']['source']): boolean;
 export {};

@@ -1,10 +1,13 @@
 // STYLE.md exception: Promise/async-await and generic types retain the existing asynchronous contracts.
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { TranscriptStats, TranscriptChunkStats } from './types.js';
-import { TURN_PROMPT } from './distill-turn.js';
+import { TURN_PROMPT, isInjectedContext } from './distill-turn.js';
 export interface TranscriptMessage {
     id?: string;
     role: string;
+    source?: {
+        kind?: string;
+    };
     content: readonly {
         type: string;
         text?: string;
@@ -75,6 +78,9 @@ export function compressTranscript(messages: readonly TranscriptMessage[], exclu
     const rows: TranscriptRow[] = [];
     messages.forEach((message: TranscriptMessage, index: number): void => {
         if (message.role !== 'user' && message.role !== 'assistant') {
+            return;
+        }
+        if (message.role === 'user' && isInjectedContext(message.source)) {
             return;
         }
         let requestId: string | undefined;

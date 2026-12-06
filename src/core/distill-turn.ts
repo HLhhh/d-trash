@@ -20,6 +20,9 @@ export interface TurnEvent {
     data: {
         turn?: number;
         id?: string;
+        source?: {
+            kind?: string;
+        };
         interrupted?: boolean;
         reason?: {
             kind: string;
@@ -168,7 +171,7 @@ export async function distillTurn(agent: DistillAgent, signal: AbortSignal): Pro
                             turn = activeTurn;
                             isOwned = true;
                         }
-                        else if (turn !== undefined && getTurn(data.turn, activeTurn) === turn) {
+                        else if (isInjectedContext(data.source) === false && turn !== undefined && getTurn(data.turn, activeTurn) === turn) {
                             invalidate('Concurrent input entered the distillation turn; wait until the session is idle, then retry', true);
                         }
                     }
@@ -285,6 +288,19 @@ export async function distillTurn(agent: DistillAgent, signal: AbortSignal): Pro
             }
         }
     }
+}
+
+/** DSH injects per-turn context as user messages; producer kind, not role/form,
+ * distinguishes this context from human/IM input. Unknown producers fall through;
+ * legacy messages without source/kind remain eligible for concurrency checks. */
+export function isInjectedContext(source: TurnEvent['data']['source']): boolean {
+    if (source === null || source === undefined) {
+        return false;
+    }
+    if (source.kind === null || source.kind === undefined) {
+        return false;
+    }
+    return source.kind !== 'user';
 }
 
 function getTurn(turn: number | null | undefined, activeTurn: number | undefined): number | undefined {
