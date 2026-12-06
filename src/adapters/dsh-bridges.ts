@@ -3,7 +3,7 @@ import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Session } from '@deepseek-ai/dsh-session'
 import { abortable, type DistillReader, type DistillLlm, type ResolveAgent } from '../core/distill.js'
-import { DISTILL_PROMPT, CHUNK_PROMPT, MERGE_PROMPT, isDistillRequest, type TranscriptReader } from '../core/distill-transcript.js'
+import { DISTILL_PROMPT, CHUNK_PROMPT, MERGE_PROMPT, CHUNK_MAX_TOKENS, SUMMARY_MAX_TOKENS, CHUNK_MAX_OUTPUT_CHARS, SUMMARY_MAX_OUTPUT_CHARS, isDistillRequest, type TranscriptReader } from '../core/distill-transcript.js'
 
 /** Structural subset of installed rc.5 GenerateOptions / StreamChunk. */
 export interface LlmStreamService {
@@ -41,7 +41,7 @@ export function llmService(ctx: Context): DistillLlm {
     if (!selection?.provider?.trim() || !selection.model?.trim()) throw new Error('DSH default model selection is unavailable')
     const stream = llm.stream({ provider: selection.provider, model: selection.model,
       ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
-      system: phase === 'chunk' ? CHUNK_PROMPT : phase === 'merge' ? MERGE_PROMPT : DISTILL_PROMPT, messages: [{ role: 'user', content: [{ type: 'text', text }] }], tools: [], signal, maxTokens: phase === 'chunk' ? 1024 : 2048 })
+      system: phase === 'chunk' ? CHUNK_PROMPT : phase === 'merge' ? MERGE_PROMPT : DISTILL_PROMPT, messages: [{ role: 'user', content: [{ type: 'text', text }] }], tools: [], signal, maxTokens: phase === 'chunk' ? CHUNK_MAX_TOKENS : SUMMARY_MAX_TOKENS })
     const iterator = stream[Symbol.asyncIterator]()
     const blocks = new Map<number, string>()
     let finished = false
@@ -55,7 +55,7 @@ export function llmService(ctx: Context): DistillLlm {
         if (chunk.type === 'tool-call-delta' || chunk.blockType === 'tool-call' || chunk.block?.type === 'tool-call') throw new Error('LLM attempted a forbidden tool call')
         if (chunk.type === 'text-delta') blocks.set(chunk.index!, (blocks.get(chunk.index!) ?? '') + (chunk.text ?? ''))
         if (chunk.type === 'block-end' && chunk.block?.type === 'text') blocks.set(chunk.index!, chunk.block.text ?? '')
-        if ([...blocks.values()].reduce((sum, block) => sum + block.length, 0) > (phase === 'chunk' ? 6000 : 16000)) throw new Error('LLM summary exceeds output limit')
+        if ([...blocks.values()].join('\n').length > (phase === 'chunk' ? CHUNK_MAX_OUTPUT_CHARS : SUMMARY_MAX_OUTPUT_CHARS)) throw new Error('LLM summary exceeds output limit')
         if (chunk.type === 'finish') {
           if (chunk.reason?.kind !== 'stop') throw new Error(`LLM did not complete: ${chunk.reason?.kind ?? 'unknown'}${chunk.reason?.failure?.message ? ` (${chunk.reason.failure.message})` : ''}`)
           finished = true

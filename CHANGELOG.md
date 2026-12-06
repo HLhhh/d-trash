@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LLM distillation now requests shorter summaries within explicit output budgets: chunk notes use at most 6 points/400 characters and single/merged summaries 800 characters, with increased token headroom. Budget consistency and defensive output-limit regressions plus isolated Electron E2E cover the change. Truncated notes still fail without partial files, and best-effort moves remain unchanged; live-model quality/cost acceptance remains separate.
+
 - Distill and move to trash now attempts the move even when distillation fails, showing the failure stage/reason without inventing a file; move retries do not repeat distillation. Large LLM transcripts use bounded chunk extraction followed by a final summary, with chunk ranges/truncation in artifacts and receipts. Isolated regressions and installed-Electron E2E cover success-before-move and chunk-failure direct moves; real profile/session writes and live-model/GUI acceptance remain outside this delivery.
 
 - Distillation now automatically uses a read-only LLM summary for busy sessions or concurrent/interrupted distillation turns. It excludes plugin prompts and contaminated turn content, labels artifacts/receipts/audits as LLM, and reports each Turn [phase] prefix once. Empty, reasoning-only, tool, no-reusable-content and model failures still stop without fallback. Synthetic regressions and installed-Electron checks cover busy/continuous-input success and prompt exclusion; no real profile or session writes, GUI/live-model acceptance remains separate.

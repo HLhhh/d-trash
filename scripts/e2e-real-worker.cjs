@@ -78,7 +78,7 @@ async function bootHost(seed = false) {
   assert.equal(process.platform, 'darwin', 'This journey requires real macOS rename; other platforms fail explicitly')
   const llm = host.get('llm')
   const { TURN_PROMPT } = await import('../dist/core/distill-turn.js')
-  const { CHUNK_PROMPT, MERGE_PROMPT } = await import('../dist/core/distill-transcript.js')
+  const { CHUNK_PROMPT, MERGE_PROMPT, CHUNK_OUTPUT_CHAR_BUDGET, SUMMARY_OUTPUT_CHAR_BUDGET } = await import('../dist/core/distill-transcript.js')
   host.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'e2e', model: realModel ? process.env.DSH_E2E_MODEL : 'deterministic' }) })
   const { LlmAdapter } = installed('@deepseek-ai/dsh-llm')
   class Adapter extends LlmAdapter {
@@ -91,7 +91,7 @@ async function bootHost(seed = false) {
       }
       if (options.system) {
         fallbackCalls.push({ phase: options.system === CHUNK_PROMPT ? 'chunk' : options.system === MERGE_PROMPT ? 'merge' : 'single', chars: input.length, maxTokens: options.maxTokens })
-        assert.equal(options.maxTokens, options.system === CHUNK_PROMPT ? 1024 : 2048)
+        assert.equal(options.maxTokens, options.system === CHUNK_PROMPT ? 2048 : 4096)
         if (options.system === CHUNK_PROMPT) assert.ok(input.length <= 12000)
         if (options.system === CHUNK_PROMPT && input.includes('CHUNK_FAIL_INPUT') && ++chunkFailureCalls === 2) {
           yield { type: 'text-delta', index: 0, text: 'Partial notes must never be saved' }
@@ -99,6 +99,10 @@ async function bootHost(seed = false) {
         }
       }
       let body = '## Verified workflow\nSave Markdown before archiving.\n\n## Evidence\nThe synthetic user requested that order.\n\n## Open questions\nNone.'
+      if (options.system && options.system !== CHUNK_PROMPT) body = '## 本次会话在做什么\n先保存 Markdown 再归档。\n## 可复用的经验/结论\n- 用户决定：保留工作区文件。[原始消息 ' + input.match(/原始消息 (\d+)/)[1] + ']\n## 坑与注意事项\n无已知内容。\n## 未决问题\n无已知内容。'
+      if (options.system === MERGE_PROMPT) body = '## 分段总结\n' + body
+      if (options.system === CHUNK_PROMPT) body = '- 事实：用户要求先保存 Markdown 再归档，保留工作区文件。[原始消息 ' + input.match(/原始消息 (\d+)/)[1] + ']'
+      if (!realModel && options.system) assert.ok(body.length <= (options.system === CHUNK_PROMPT ? CHUNK_OUTPUT_CHAR_BUDGET : SUMMARY_OUTPUT_CHAR_BUDGET), 'Deterministic output must fit the prompt budget')
       if (realModel) {
         const response = await fetch(process.env.DSH_E2E_MODEL_URL, { method: 'POST', signal: options.signal,
           headers: { Authorization: `Bearer ${process.env.DSH_E2E_MODEL_API_KEY}`, 'Content-Type': 'application/json' },
@@ -107,6 +111,7 @@ async function bootHost(seed = false) {
         body = (await response.json()).choices?.[0]?.message?.content
         if (typeof body !== 'string') throw Error('Real model returned no text')
       }
+      if (options.system) fallbackCalls.at(-1).outputChars = body.length
       yield { type: 'text-delta', index: 0, text: body }
       yield { type: 'finish', reason: { kind: 'stop' } }
     }

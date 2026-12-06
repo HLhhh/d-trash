@@ -2,7 +2,7 @@
 import { mkdir, lstat, open, realpath, unlink } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { compressTranscript } from './distill-transcript.js';
+import { CHUNK_MAX_OUTPUT_CHARS, SUMMARY_MAX_OUTPUT_CHARS, compressTranscript } from './distill-transcript.js';
 import { distillTurn, DistillTurnError, validateSummary } from './distill-turn.js';
 export class DistillError extends Error {
     stage;
@@ -289,7 +289,7 @@ export class SessionDistiller {
                         const extracted = await abortable(this.getLlm().summarize(chunk.text, signal, 'chunk'), signal);
                         signal.throwIfAborted();
                         validateSummary(extracted.body);
-                        if (extracted.body.length > 6000) {
+                        if (extracted.body.length > CHUNK_MAX_OUTPUT_CHARS) {
                             throw new Error('LLM chunk notes exceed output limit');
                         }
                         notes.push(`[分段 ${index + 1}/${compressed.chunks.length}; 原始消息 ${chunk.stats.startMessage}-${chunk.stats.endMessage}; truncated=${chunk.stats.truncated}]\n${extracted.body.trim()}`);
@@ -302,6 +302,9 @@ export class SessionDistiller {
                 }
                 const summary = await abortable(this.getLlm().summarize(input, signal, phase), signal);
                 signal.throwIfAborted();
+                if (summary.body.length > SUMMARY_MAX_OUTPUT_CHARS) {
+                    throw new Error('LLM summary exceeds output limit');
+                }
                 body = summary.body.trim();
                 provider = summary.provider;
                 model = summary.model;

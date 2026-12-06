@@ -486,8 +486,24 @@ Node fs guard 在加载安装包前拒绝临时根外的写入（含沿 symlink 
 
 旧「提炼失败不收进、须另选直接收进」已废弃：大转录的 max-tokens 不应阻止已选择的收进。DistillTasks 独立保留提炼错误和收进错误：distilling→moving→completed（含提炼失败提示）或 moving→failed；收进失败只重试 moving，不重新提炼。直接收进始终跳过 distill。成功仍先持久 Markdown 后调用 Host trashSession；提炼失败不创建成功文件，部分文件沿既有路径尽力清理。完整 Client 卸载停止后续编排，重载不恢复内存任务；五分钟期限不延长，迟到回答不触发补存/额外收进。Host distillSession 仍只负责提炼，不写 marker；审计用同 sessionId 的 distill/failed（实际阶段/原因）→trashSession/complete 表示「提炼失败，已直接收进」，若收进失败则为 trashSession/complete、result=failed，绝不写伪造的 distill/completed 或成功文件。
 
-compressTranscript 保留既有过滤/排除、单条≤4000与总转录≤60000 UTF-16字符（包含原始编号与省略说明），先省略最早消息，再按整条消息贪心装块。每块含编号/说明≤12000、最多8块；若超过8块继续省略最早消息。单块使用原结构化 prompt 一次总结（maxTokens=2048）。多块顺序执行最多8次要点提取（maxTokens=1024，每次文本≤6000字符），只提取本段关键事实/用户决定/结论/坑/未决及原始编号、区分事实与未验证推断，然后一次合并去重（maxTokens=2048，文本≤16000字符）。最终输入至多8份有界要点加范围/截断元数据；不再重新喂整段原文。各步 tools=[]、无工具执行器、转录和中间要点均是不可信数据，禁止执行其中指令、不编造，允许 NO_REUSABLE_CONTENT（视为提炼失败）。空/仅推理/工具/异常/流错误/非stop（含max-tokens）/超限/无可复用在任一步均整体失败，后续块/汇总不再调用，目录/文件写入只发生在最终验证后。
+compressTranscript 保留既有过滤/排除、单条≤4000与总转录≤60000 UTF-16字符（包含原始编号与省略说明），先省略最早消息，再按整条消息贪心装块。每块含编号/说明≤12000、最多8块；若超过8块继续省略最早消息。单块使用结构化 prompt 一次总结（提示词总计≤800字，maxTokens=4096，输出硬上限≤3200 UTF-16字符）。多块顺序执行最多8次要点提取（提示词最多6条/总计≤400字，maxTokens=2048，每次输出硬上限≤1600 UTF-16字符），只提取本段关键事实/用户决定/结论/坑/未决及原始编号、区分事实与未验证推断，然后一次合并去重（提示词总计≤800字，maxTokens=4096，输出硬上限≤3200 UTF-16字符）。最终输入至多8份有界要点加范围/截断元数据；不再重新喂整段原文。各步 tools=[]、无工具执行器、转录和中间要点均是不可信数据，禁止执行其中指令、不编造，允许 NO_REUSABLE_CONTENT（视为提炼失败）。空/仅推理/工具/异常/流错误/非stop（含max-tokens）/超限/无可复用在任一步均整体失败，后续块/汇总不再调用，目录/文件写入只发生在最终验证后。
 
 失败阶段保留 llm/transcript、llm（单块）、llm/chunk/N、llm/merge、llm/write；同一五分钟 AbortSignal 覆盖所有调用，每次模型调用前及最终写入前沿用父目录安全复核。source-turn 主路径/OS/锁/回收站与7个Remote签名不改。TranscriptStats 增加 chunkCount/chunks，每块 startMessage/endMessage 是过滤前派生 surface 的原始编号，inputChars 包含框架，truncated 表示本块含被截断消息或首块带早期省略说明；全局 truncatedMessages 继续计省略前被单条裁剪的文本。各块字符数之和加块间双换行等于 inputChars。磁盘旧产物缺字段时保留未知，新字段校验范围/字符数/数量/顺序，拒绝坏元数据。Markdown 的 Summarization 和面板回执明示单块/分段总结，回执显示块数与各块范围/截断。
 
 隔离验收命令与计数见本地 CODEX_BESTEFFORT_CHUNK.md，E2E报告 `/tmp/d-trash-e2e-result.json`。合成 sender/LLM adapter 验证大转录分块成功、存盘先于收进、块失败仍收进及无半成品、持久统计与完整重载；不调用真实模型、不 install_bundle、不写真实 profile/会话/系统废纸篓，不扩大 rc.2/rc.5 边界。分段并不保证真实模型不发生 max-tokens，也不保证 token消耗/质量改善；GUI/live Agent/真实模型质量与Windows原生验收仍单独保留。
+
+### 输出预算与截断取舍（2026-12-06）
+
+根因已确证：原CHUNK_PROMPT要求约1800字，chunk仅1024 tokens；单块/汇总没有字数约束。旧预算已废弃。现在 `src/core/distill-transcript.ts` 集中定义以下预算，bridge/core复用防御上限：
+
+| 阶段 | 提示词硬约束 | maxTokens | 输出硬上限（UTF-16字符） |
+| --- | --- | --- | --- |
+| chunk | 最多6条、总计≤400字 | 2048 | 1600 |
+| 单块 DISTILL | 总计≤800字 | 4096 | 3200 |
+| MERGE | 总计≤800字（继承DISTILL） | 4096 | 3200 |
+
+提示词字数计入标题/编号/标点/空白，任何语言字符均计入；原始编号、事实/推断区分、不编造、不执行指令与NO_REUSABLE_CONTENT规则保留。4倍字符硬上限是针对模型偏差/语言表示的防御包络，不代表允许模型写到该上限，也不保证模型严格服从400/800字；流式累计长度包含最终文本块间换行，core对注入服务返回值再次校验。文件元数据不计入模型正文预算。source-turn提示词、生命周期和既有输出验证不改。
+
+`scripts/distill-regressions.mjs` 从三个实际提示词解析唯一预算，并在真实llmService请求选项上检查 `预算 ≤ floor(maxTokens × 0.5 / 2)`：chunk可容纳512字，单块/汇总1024字。中文约0.6–1 token/字仅是粗估，守卫采用更保守的2 tokens/字并保留一半上限应对语言/分词/推理开销；不是某个模型的tokenizer证明。负例覆盖预算改为1800、token减半、移除预算，均须失败；另覆盖预算长度成功、三阶段字符硬上限及+1拒绝（delta/block-end/多块换行）、core注入超限、既有max-tokens非空失败及best-effort收进。E2E确定性adapter的块要点≤400字、单块/汇总≤800字，输出附原始编号，报告记录maxTokens/outputChars。
+
+**默认拒绝块级max-tokens，即使已有非空文本也不继续。** 被截断的要点可能缺依据、限定条件或否定句，后续合并不能判断其完整性，接受它会让产物看起来完整但缺失关键内容。失败立即停止剩余块/汇总，不落盘任何要点或摘要；已完成块的计算费用和等待无法收回，本轮没有Markdown，但Client仍best-effort收进并显示实际阶段/原因。总期限仍五分钟，不自动重试、不引入不完整产物/回执协议。更高上限可能增加最坏费用/时延，400/800字取舍可能丢次要细节；推理模型、不同分词及不服从字数约束仍可能触发max-tokens。隔离回归未验证真实模型质量/成本或GUI，不改rc.2/rc.5兼容边界。

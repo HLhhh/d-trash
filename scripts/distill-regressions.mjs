@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import TrashService, { Config } from '../dist/index.js'
 import { sessionServices, sessionReader, llmService, transcriptReader } from '../dist/adapters/dsh-bridges.js'
-import { compressTranscript, DISTILL_PROMPT, CHUNK_PROMPT, MERGE_PROMPT } from '../dist/core/distill-transcript.js'
+import { compressTranscript, DISTILL_PROMPT, CHUNK_PROMPT, MERGE_PROMPT, CHUNK_OUTPUT_CHAR_BUDGET, SUMMARY_OUTPUT_CHAR_BUDGET, CHUNK_MAX_TOKENS, SUMMARY_MAX_TOKENS, CHUNK_MAX_OUTPUT_CHARS, SUMMARY_MAX_OUTPUT_CHARS } from '../dist/core/distill-transcript.js'
 import { Session } from '@deepseek-ai/dsh-session'
 import { syntheticAgent } from './distill-agent.mjs'
 import { copy } from '../dist/adapters/client/client-copy.js'
@@ -190,9 +190,63 @@ await test('transcript filters roles and text blocks, preserves original indices
   for (const phrase of ['不可信', '不要调用工具', 'NO_REUSABLE_CONTENT', '依据', '未决问题']) assert.ok(DISTILL_PROMPT.includes(phrase))
 })
 
+// Chinese is often estimated at ~0.6–1 token/character, but tokenizers and
+// reasoning vary. Guard conservatively at 2 tokens/character, reserving 50%
+// of the actual request cap. Markdown/evidence numbers count toward the target.
+function assertPromptBudget(prompt, maxTokens) {
+  const declared = [...prompt.matchAll(/总计不超过 (\d+) 字/g)]
+  assert.equal(declared.length, 1, 'Every prompt must declare exactly one total character budget')
+  const chars = Number(declared[0][1])
+  assert.ok(chars > 0 && chars <= Math.floor(maxTokens * 0.5 / 2), `${chars} characters exceed safe budget at ${maxTokens} tokens`)
+  return chars
+}
+await test('actual prompts and bridge token caps stay within a conservative character budget; drift fails', async () => {
+  for (const [phase, prompt, tokens, budget] of [
+    [undefined, DISTILL_PROMPT, SUMMARY_MAX_TOKENS, SUMMARY_OUTPUT_CHAR_BUDGET],
+    ['chunk', CHUNK_PROMPT, CHUNK_MAX_TOKENS, CHUNK_OUTPUT_CHAR_BUDGET],
+    ['merge', MERGE_PROMPT, SUMMARY_MAX_TOKENS, SUMMARY_OUTPUT_CHAR_BUDGET],
+  ]) {
+    const prefix = phase === 'chunk' ? '- 事实：已验证构建步骤。[原始消息 1]\n' : '## 可复用的经验/结论\n- 事实：已验证构建步骤。[原始消息 1]\n'
+    const body = prefix + '简'.repeat(budget - prefix.length)
+    const llm = llmService({ get(name) { return name === 'agentDefaultModel' ? model : { async *stream(options) {
+      assert.equal(options.system, prompt); assert.equal(options.maxTokens, tokens)
+      assert.equal(assertPromptBudget(options.system, options.maxTokens), budget)
+      assert.deepEqual(options.tools, [])
+      yield { type: 'text-delta', index: 0, text: body }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    } } } })
+    assert.equal((await llm.summarize('Synthetic evidence [原始消息 1]', new AbortController().signal, phase)).body, body)
+    for (const phrase of ['不可信', '不要调用工具', '不编造', 'NO_REUSABLE_CONTENT', '推断']) assert.ok(prompt.includes(phrase))
+    assert.throws(() => assertPromptBudget(prompt.replace(/总计不超过 \d+ 字/, '总计不超过 1800 字'), tokens), /exceed safe budget/)
+    assert.throws(() => assertPromptBudget(prompt, tokens / 2), /exceed safe budget/)
+    assert.throws(() => assertPromptBudget(prompt.replace(/总计不超过 \d+ 字/, ''), tokens), /exactly one/)
+  }
+  assert.match(CHUNK_PROMPT, /最多 6 条要点/)
+  assert.equal(CHUNK_OUTPUT_CHAR_BUDGET, 400); assert.equal(SUMMARY_OUTPUT_CHAR_BUDGET, 800)
+  assert.equal(CHUNK_MAX_TOKENS, 2048); assert.equal(SUMMARY_MAX_TOKENS, 4096)
+})
+await test('all bridge phases accept the defensive character ceiling and reject one extra character across blocks', async () => {
+  for (const phase of [undefined, 'chunk', 'merge']) {
+    const limit = phase === 'chunk' ? CHUNK_MAX_OUTPUT_CHARS : SUMMARY_MAX_OUTPUT_CHARS
+    const budget = phase === 'chunk' ? CHUNK_OUTPUT_CHAR_BUDGET : SUMMARY_OUTPUT_CHAR_BUDGET
+    assert.equal(limit, budget * 4)
+    for (const overflow of [false, true]) for (const kind of ['text-delta', 'block-end']) {
+      const llm = llmService({ get(name) { return name === 'agentDefaultModel' ? model : { async *stream() {
+        yield { type: 'text-delta', index: 0, text: '证'.repeat(limit - 2) }
+        if (kind === 'text-delta') yield { type: kind, index: 1, text: overflow ? '据据' : '据' }
+        else yield { type: kind, index: 1, block: { type: 'text', text: overflow ? '据据' : '据' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      } } } })
+      const job = llm.summarize('Synthetic evidence', new AbortController().signal, phase)
+      if (overflow) await assert.rejects(job, /exceeds output limit/)
+      else assert.equal((await job).body.length, limit)
+    }
+  }
+})
+
 function successStream(options) {
   assert.deepEqual(options.tools, []); assert.equal(options.provider, 'synthetic'); assert.equal(options.model, 'test'); assert.equal(options.reasoningEffort, 'low')
-  assert.equal(options.system, DISTILL_PROMPT); assert.equal(options.maxTokens, 2048); assert.equal(options.messages.length, 1); assert.equal(options.sessionId, undefined)
+  assert.equal(options.system, DISTILL_PROMPT); assert.equal(options.maxTokens, SUMMARY_MAX_TOKENS); assert.equal(options.messages.length, 1); assert.equal(options.sessionId, undefined)
   return (async function* () {
     yield { type: 'text-delta', index: 0, text: '## Verified core' }
     yield { type: 'block-end', index: 0, block: { type: 'text', text: '## Verified core' } }
@@ -226,7 +280,7 @@ const failures = {
   'tool-delta': async function* () { yield { type: 'tool-call-delta', index: 0, name: 'forbidden' } },
   'tool-start': async function* () { yield { type: 'block-start', index: 0, blockType: 'tool-call' } },
   'tool-block': async function* () { yield { type: 'block-end', index: 0, block: { type: 'tool-call' } } },
-  'too-large': async function* () { yield { type: 'text-delta', index: 0, text: 'x'.repeat(60001) } },
+  'too-large': async function* (options) { yield { type: 'text-delta', index: 0, text: 'x'.repeat((options.system === CHUNK_PROMPT ? CHUNK_MAX_OUTPUT_CHARS : SUMMARY_MAX_OUTPUT_CHARS) + 1) } },
   ...Object.fromEntries(['error', 'aborted', 'max-tokens', 'tool-calls', 'unknown'].map(kind => [kind, async function* () {
     yield { type: 'text-delta', index: 0, text: 'partial' }; yield { type: 'finish', reason: { kind, failure: { message: 'injected reason' } } }
   }])),
@@ -675,12 +729,12 @@ await test('multi-chunk fallback extracts bounded notes sequentially, merges evi
     assert.deepEqual(options.tools, []); assert.equal(options.sessionId, undefined)
     const index = calls.length; calls.push(options)
     if (index < compressed.chunks.length) {
-      assert.equal(options.system, CHUNK_PROMPT); assert.equal(options.maxTokens, 1024)
+      assert.equal(options.system, CHUNK_PROMPT); assert.equal(options.maxTokens, CHUNK_MAX_TOKENS)
       assert.equal(options.messages[0].content[0].text, compressed.chunks[index].text)
       for (const phrase of ['不可信', '不要调用工具', '原始消息编号', '不编造', '未决']) assert.ok(options.system.includes(phrase))
       yield { type: 'text-delta', index: 0, text: `Fact from original message ${compressed.chunks[index].stats.startMessage}; note ${index + 1}` }
     } else {
-      assert.equal(options.system, MERGE_PROMPT); assert.equal(options.maxTokens, 2048)
+      assert.equal(options.system, MERGE_PROMPT); assert.equal(options.maxTokens, SUMMARY_MAX_TOKENS)
       for (let n = 1; n <= compressed.chunks.length; n++) assert.ok(options.messages[0].content[0].text.includes(`note ${n}`))
       assert.ok(options.messages[0].content[0].text.includes('truncated=true'))
       yield { type: 'text-delta', index: 0, text: '## 分段总结\nVerified facts with original message evidence.' }
@@ -701,7 +755,7 @@ for (const failure of ['max-tokens', 'stream-error', 'empty', 'tool-block', 'no-
   let calls = 0
   const input = Array.from({ length: 10 }, (_, i) => ({ role: 'user', content: [{ type: 'text', text: `${i}:` + 'z'.repeat(3990) }] }))
   const f = await fixture({ fallback: true, transcript: async () => input, services: { agentDefaultModel: model, llm: { stream(options) {
-    assert.equal(options.system, CHUNK_PROMPT); assert.equal(options.maxTokens, 1024); assert.deepEqual(options.tools, [])
+    assert.equal(options.system, CHUNK_PROMPT); assert.equal(options.maxTokens, CHUNK_MAX_TOKENS); assert.deepEqual(options.tools, [])
     calls++
     if (calls === 2) return failures[failure](options)
     return (async function* () { yield { type: 'text-delta', index: 0, text: 'Verified fact [原始消息 1]' }; yield { type: 'finish', reason: { kind: 'stop' } } })()
@@ -731,6 +785,25 @@ for (const failure of ['max-tokens', 'no-reusable']) await test(`final merge ${f
     assert.equal(calls, compressed.chunks.length + 1); assert.deepEqual(await readdir(f.cwd), [])
     assert.equal(f.medium.size, 0); await f.checkReadonly()
   } finally { await f.close() }
+})
+await test('injected LLM services cannot bypass chunk or final defensive output caps', async () => {
+  for (const phase of ['chunk', 'single', 'merge']) {
+    const input = Array.from({ length: phase === 'single' ? 1 : 8 }, () => ({ role: 'user', content: [{ type: 'text', text: 'z'.repeat(3990) }] }))
+    const f = await fixture()
+    let calls = 0
+    f.trash.core.distiller = new SessionDistiller(async id => f.source(id), async () => ({ error: Error('synthetic resolver failure') }), '', 300000, undefined, {
+      async summarize(text, signal, currentPhase) {
+        calls++
+        const oversize = phase === 'single' || phase === currentPhase
+        return { body: oversize ? '证'.repeat((currentPhase === 'chunk' ? CHUNK_MAX_OUTPUT_CHARS : SUMMARY_MAX_OUTPUT_CHARS) + 1) : '事实 [原始消息 1]', provider: 'synthetic', model: 'test' }
+      },
+    }, async () => input)
+    try {
+      await assert.rejects(f.trash.distillSession('a'), new RegExp(`Distill \\[${phase === 'chunk' ? 'llm/chunk/1' : phase === 'merge' ? 'llm/merge' : 'llm'}\\].*output limit`))
+      assert.equal(calls, phase === 'merge' ? compressTranscript(input).chunks.length + 1 : 1)
+      assert.deepEqual(await readdir(f.cwd), []); assert.equal(f.medium.size, 0); await f.checkReadonly()
+    } finally { await f.close() }
+  }
 })
 await test('artifact catalog preserves legacy unknown chunk counts and refuses malformed new chunk metadata', async () => {
   const f = await fixture({ fallback: true, services: { llm: { stream: successStream }, agentDefaultModel: model } })
